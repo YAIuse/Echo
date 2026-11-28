@@ -1,815 +1,600 @@
-import { Echo, EchoError, type EchoInstance, isEchoError } from '../src'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { EchoConfig, EchoInstance } from '../src/index.ts'
+import defaultEcho, { Echo, EchoError, isEchoError } from '../src/index.ts'
+
+import { deepFreeze } from './helpers.ts'
 import {
+	fetchCall,
 	fetchMock,
-	fetchMockCheckRequest,
-	fetchMockRequestNetworkError,
-	fetchMockResponseJsonFailed,
-	fetchMockResponseJsonSuccess
-} from './fetch-mock'
+	mockFetchJsonFailedOnce,
+	mockFetchJsonOnce,
+	mockFetchJsonSuccessOnce,
+	mockFetchRejectOnce
+} from './mock.ts'
 
-fetchMock.enableMocks()
+const BASE_URL = 'https://api.example.com/api'
+const DEFAULT_HEADERS = { 'Content-Type': 'application/json' }
+
+const interceptorKinds = ['request', 'response'] as const
+type InterceptorKind = (typeof interceptorKinds)[number]
+
+const track = (
+	echo: EchoInstance,
+	kind: InterceptorKind,
+	key: string,
+	onCall: () => void | Promise<void>
+) => {
+	if (kind === 'request') {
+		echo.interceptors.request.use(key, config => {
+			const result = onCall()
+			return result ? result.then(() => config) : config
+		})
+	} else {
+		echo.interceptors.response.use(key, response => {
+			const result = onCall()
+			return result ? result.then(() => response) : response
+		})
+	}
+}
 
 describe('Echo', () => {
 	let echo: EchoInstance
 
 	beforeEach(() => {
-		echo = new Echo().create({
-			baseURL: 'https://api.example.com/api',
-			headers: { 'Content-Type': 'application/json' }
-		})
-		fetchMock.resetMocks()
+		echo = new Echo().create(
+			deepFreeze({ baseURL: BASE_URL, headers: DEFAULT_HEADERS })
+		)
 	})
 
-	afterEach(() => {
-		fetchMock.resetMocks()
-	})
+	const send = async () => {
+		mockFetchJsonSuccessOnce()
+		return await echo.get('/resource')
+	}
 
-	describe('Initialization', () => {
-		test('Creates an instance', () => {
-			expect(echo).toBeDefined()
-		})
+	describe('create', () => {
+		it('the default export is ready to send requests', async () => {
+			mockFetchJsonSuccessOnce()
 
-		test('Creates a new independent instance', () => {
-			const echoFull = new Echo()
-			const instance1 = echoFull.create()
-			const instance2 = echoFull.create()
-
-			expect(instance1.interceptors).not.toBe(instance2.interceptors)
-		})
-	})
-
-	describe('Standardization', () => {
-		test('EchoResponse output', async () => {
-			fetchMockResponseJsonSuccess()
-
-			const response = await echo.get('/')
-			expect(response).toMatchObject({
-				data: expect.anything(),
-				status: expect.any(Number),
-				statusText: expect.any(String),
-				headers: expect.any(Object),
-				config: expect.objectContaining({
-					baseURL: expect.any(String),
-					headers: expect.any(Object),
-					method: expect.any(String),
-					url: expect.any(String)
-				}),
-				request: expect.objectContaining({
-					headers: expect.any(Object),
-					method: expect.any(String),
-					url: expect.any(String)
-				})
-			})
+			const response = await defaultEcho.get('https://api.example.com/ping')
 
 			expect(response.data).toEqual({ ok: true })
-			expect(response.status).toBe(200)
-			expect(response.statusText).toBe('OK')
-			expect(response.headers).toEqual({
-				'content-type': 'application/json'
-			})
-			expect(response.config).toEqual({
-				baseURL: 'https://api.example.com/api',
-				headers: { 'Content-Type': 'application/json' },
-				method: 'GET',
-				url: '/'
-			})
-			expect(response.request).toEqual({
-				headers: { 'Content-Type': 'application/json' },
-				method: 'GET',
-				url: 'https://api.example.com/api'
-			})
 		})
 
-		test('EchoError output', async () => {
-			fetchMockResponseJsonFailed()
-
-			try {
-				await echo.get('/error-response')
-			} catch (err) {
-				expect(err).toBeInstanceOf(EchoError)
-				if (isEchoError(err)) {
-					expect(err.message).toEqual({ ok: false })
-					expect(err.config).toEqual({
-						baseURL: 'https://api.example.com/api',
-						headers: { 'Content-Type': 'application/json' },
-						method: 'GET',
-						url: '/error-response'
-					})
-					expect(err.request).toEqual({
-						headers: { 'Content-Type': 'application/json' },
-						method: 'GET',
-						url: 'https://api.example.com/api/error-response'
-					})
-					expect(err.response?.data).toEqual({ ok: false })
-					expect(err.response?.status).toBe(404)
-					expect(err.response?.statusText).toBe('Not Found')
-					expect(err.response?.headers).toEqual({
-						'content-type': 'application/json'
-					})
-					expect(err.response?.config).toEqual({
-						baseURL: 'https://api.example.com/api',
-						headers: { 'Content-Type': 'application/json' },
-						method: 'GET',
-						url: '/error-response'
-					})
-					expect(err.response?.request).toEqual({
-						headers: { 'Content-Type': 'application/json' },
-						method: 'GET',
-						url: 'https://api.example.com/api/error-response'
-					})
-				}
-			}
-
-			fetchMockRequestNetworkError()
-
-			try {
-				await echo.get('/error-request')
-			} catch (err) {
-				expect(err).toBeInstanceOf(EchoError)
-				if (isEchoError(err)) {
-					expect(err.message).toEqual('Network Error')
-					expect(err.config).toEqual({
-						baseURL: 'https://api.example.com/api',
-						headers: { 'Content-Type': 'application/json' },
-						method: 'GET',
-						url: '/error-request'
-					})
-					expect(err.request).toEqual({
-						headers: { 'Content-Type': 'application/json' },
-						method: 'GET',
-						url: 'https://api.example.com/api/error-request'
-					})
-					expect(err.response).toBeUndefined()
-				}
-			}
-		})
-
-		test('Does not intercept EchoError in request interceptors (they go to response)', async () => {
-			fetchMockResponseJsonFailed()
-
-			const requestHandler = jest.fn()
-			const responseHandler = jest.fn(error => {
-				expect(error).toBeInstanceOf(EchoError)
-				return { data: 'handled-in-response', status: 200 }
+		it('creates instances with independent default configs', async () => {
+			const echoFactory = new Echo()
+			const first = echoFactory.create({ baseURL: 'https://first.example.com' })
+			const second = echoFactory.create({
+				baseURL: 'https://second.example.com'
 			})
 
-			echo.interceptors.request.use('req', null, requestHandler)
-			echo.interceptors.response.use('resp', null, responseHandler)
+			mockFetchJsonSuccessOnce()
+			mockFetchJsonSuccessOnce()
 
-			const response = await echo.get('/test')
+			await first.get('/resource')
+			await second.get('/resource')
 
-			expect(requestHandler).not.toHaveBeenCalled()
-			expect(responseHandler).toHaveBeenCalled()
-			expect(response.data).toBe('handled-in-response')
+			expect(fetchCall(0).url).toBe('https://first.example.com/resource')
+			expect(fetchCall(1).url).toBe('https://second.example.com/resource')
+		})
+
+		it('creates instances with independent interceptors', async () => {
+			const echoFactory = new Echo()
+			const first = echoFactory.create()
+			const second = echoFactory.create()
+
+			const interceptor = vi.fn((config: EchoConfig) => config)
+			first.interceptors.request.use('isolated', interceptor)
+
+			mockFetchJsonSuccessOnce()
+			mockFetchJsonSuccessOnce()
+
+			await first.get('/first')
+			await second.get('/second')
+
+			expect(interceptor).toHaveBeenCalledTimes(1)
 		})
 	})
 
-	describe('Request Interceptors', () => {
-		test('Модифицирует конфигурацию запроса', async () => {
-			fetchMockResponseJsonSuccess()
+	describe.each(interceptorKinds)('%s interceptors management', kind => {
+		const other = kind === 'request' ? 'response' : 'request'
+		let calls: string[]
 
-			const requestHandler = jest.fn(config => {
-				config.headers = { ...config.headers, 'X-Custom': 'value' }
-				return config
+		beforeEach(() => {
+			calls = []
+		})
+
+		const use = (key: string, label = key) =>
+			track(echo, kind, key, () => {
+				calls.push(label)
 			})
 
-			echo.interceptors.request.use('test', requestHandler)
+		it('runs interceptors in the order of registration and waits for async ones', async () => {
+			track(echo, kind, 'slow', async () => {
+				await new Promise(resolve => setTimeout(resolve, 5))
+				calls.push('slow')
+			})
+			use('fast')
 
-			await echo.get('/test')
+			await send()
 
-			expect(requestHandler).toHaveBeenCalled()
-			fetchMockCheckRequest('https://api.example.com/api/test', {
-				headers: expect.objectContaining({
-					'Content-Type': 'application/json',
-					'X-Custom': 'value'
-				})
+			expect(calls).toEqual(['slow', 'fast'])
+		})
+
+		it('keeps interceptors between requests', async () => {
+			use('persistent')
+
+			await send()
+			await send()
+
+			expect(calls).toEqual(['persistent', 'persistent'])
+		})
+
+		it('does not run an ejected interceptor', async () => {
+			use('removed')
+			use('kept')
+
+			echo.interceptors[kind].eject('removed')
+			await send()
+
+			expect(calls).toEqual(['kept'])
+		})
+
+		it('ignores ejecting an unknown key', async () => {
+			use('kept')
+
+			expect(() => echo.interceptors[kind].eject('unknown')).not.toThrow()
+			await send()
+
+			expect(calls).toEqual(['kept'])
+		})
+
+		it('clears all interceptors of its own kind only', async () => {
+			use('first')
+			use('second')
+			track(echo, other, 'other-kind', () => {
+				calls.push('other-kind')
+			})
+
+			echo.interceptors[kind].clear()
+			await send()
+
+			expect(calls).toEqual(['other-kind'])
+		})
+
+		it('replaces an interceptor that is registered again with the same key', async () => {
+			use('same-key', 'old')
+			use('same-key', 'new')
+
+			await send()
+
+			expect(calls).toEqual(['new'])
+		})
+	})
+
+	describe('request interceptors', () => {
+		it('can modify the request that is sent', async () => {
+			echo.interceptors.request.use('header', config => ({
+				...config,
+				headers: { ...config.headers, 'X-Custom': 'value' }
+			}))
+
+			await send()
+
+			expect(fetchCall().init.headers).toEqual({
+				...DEFAULT_HEADERS,
+				'X-Custom': 'value'
 			})
 		})
 
-		test('Executing a chain of interceptors', async () => {
-			fetchMockResponseJsonSuccess()
+		it('passes the result of each interceptor to the next one', async () => {
+			echo.interceptors.request.use('first', config => ({
+				...config,
+				headers: { ...config.headers, 'X-Trace': 'first' }
+			}))
+			echo.interceptors.request.use('second', async config => ({
+				...config,
+				headers: {
+					...config.headers,
+					'X-Trace': `${config.headers?.['X-Trace']}>second`
+				}
+			}))
 
-			const calls: string[] = []
+			await send()
 
-			echo.interceptors.request.use('first', config => {
-				calls.push('first')
-				config.headers = { ...config.headers, 'X-First': '1' }
-				return config
-			})
-
-			echo.interceptors.request.use('second', config => {
-				calls.push('second')
-				config.headers = { ...config.headers, 'X-Second': '2' }
-				return config
-			})
-
-			await echo.get('/test')
-
-			expect(calls).toEqual(['first', 'second'])
-			fetchMockCheckRequest(undefined, {
-				headers: expect.objectContaining({
-					'Content-Type': 'application/json',
-					'X-First': '1',
-					'X-Second': '2'
-				})
+			expect(fetchCall().init.headers).toMatchObject({
+				'X-Trace': 'first>second'
 			})
 		})
 
-		test('Intercepts errors', async () => {
-			fetchMockRequestNetworkError()
+		it('receives the built request', async () => {
+			const receivedRequest = vi.fn((config: EchoConfig) => config)
+			echo = new Echo().create(deepFreeze({ baseURL: BASE_URL }))
+			echo.interceptors.request.use('spy', receivedRequest)
 
-			const errorHandler = jest.fn(error => {
-				expect(error.message).toBe('Network Error')
-				return { data: 'recovered', status: 200 }
+			mockFetchJsonSuccessOnce()
+
+			await echo.post('/resource', { a: 1 }, { params: { page: 1 } })
+
+			expect(receivedRequest.mock.calls[0]?.[0]).toStrictEqual({
+				method: 'POST',
+				url: `${BASE_URL}/resource?page=1`,
+				body: '{"a":1}'
 			})
-
-			echo.interceptors.request.use('network-handler', null, errorHandler)
-
-			const response = await echo.get('/test')
-
-			expect(errorHandler).toHaveBeenCalled()
-			expect(response.data).toBe('recovered')
 		})
 
-		test('Intercepts several errors', async () => {
-			fetchMockRequestNetworkError()
+		it('does not leak its changes into response.config', async () => {
+			echo.interceptors.request.use('auth', config => ({
+				...config,
+				headers: { ...config.headers, Authorization: 'Bearer token' }
+			}))
 
-			const errorHandler1 = jest.fn(error => error)
-			const errorHandler2 = jest.fn(error => {
-				expect(error).toBeInstanceOf(Error)
-				return { data: 'handled', status: 200 }
-			})
+			const response = await send()
 
-			echo.interceptors.request.use('error1', null, errorHandler1)
-			echo.interceptors.request.use('error2', null, errorHandler2)
-
-			const response = await echo.get('/test')
-
-			expect(errorHandler1).toHaveBeenCalled()
-			expect(errorHandler2).toHaveBeenCalled()
-
-			expect(response.data).toBe('handled')
-			expect(response.status).toBe(200)
-		})
-
-		test('Handles errors in the fulfilled chain', async () => {
-			const errorHandler = jest.fn(error => {
-				expect(error).toBeInstanceOf(Error)
-				return { data: 'handled', status: 200 }
-			})
-
-			echo.interceptors.request.use(
-				'error-thrower',
-				() => {
-					throw new Error('Request error')
-				},
-				errorHandler
+			expect(response.request.headers).toHaveProperty(
+				'Authorization',
+				'Bearer token'
 			)
-
-			const response = await echo.get('/test')
-
-			expect(errorHandler).toHaveBeenCalled()
-			expect(response.data).toBe('handled')
-			expect(response.status).toBe(200)
-		})
-
-		test('Re-throws raw errors', async () => {
-			fetchMockRequestNetworkError()
-
-			const errorHandler = jest.fn(error => error)
-
-			echo.interceptors.request.use('pass-through', null, errorHandler)
-
-			await expect(echo.get('/test')).rejects.toThrow(EchoError)
-			expect(errorHandler).toHaveBeenCalled()
-		})
-
-		test('Adds, removes, and clears interceptors', async () => {
-			fetchMockResponseJsonSuccess()
-
-			const interceptor1 = jest.fn(config => {
-				config.headers = { ...config.headers, 'X-Interceptor1': 'value1' }
-				return config
-			})
-
-			const interceptor2 = jest.fn(config => {
-				config.headers = { ...config.headers, 'X-Interceptor2': 'value2' }
-				return config
-			})
-
-			echo.interceptors.request.use('id1', interceptor1)
-			await echo.get('/test')
-			expect(interceptor1).toHaveBeenCalledTimes(1)
-
-			echo.interceptors.request.eject('id1')
-			await echo.get('/test')
-			expect(interceptor1).toHaveBeenCalledTimes(1)
-
-			echo.interceptors.request.use('id2', interceptor2)
-			await echo.get('/test')
-			expect(interceptor2).toHaveBeenCalledTimes(1)
-
-			echo.interceptors.request.clear()
-			await echo.get('/test')
-			expect(interceptor1).toHaveBeenCalledTimes(1)
-			expect(interceptor2).toHaveBeenCalledTimes(1)
+			expect(response.config.headers).toEqual(DEFAULT_HEADERS)
 		})
 	})
 
-	describe('Response Interceptors', () => {
-		test('Modifies the response', async () => {
-			fetchMockResponseJsonSuccess()
+	describe('response interceptors', () => {
+		it('can modify the response', async () => {
+			echo.interceptors.response.use('modifier', response => ({
+				...response,
+				data: { ...response.data, modified: true }
+			}))
 
-			const responseHandler = jest.fn(response => {
-				response.data = { ...response.data, modified: true }
-				return response
-			})
+			const response = await send()
 
-			echo.interceptors.response.use('modifier', responseHandler)
-
-			const response = await echo.get('/test')
-
-			expect(responseHandler).toHaveBeenCalledTimes(1)
 			expect(response.data).toEqual({ ok: true, modified: true })
 		})
 
-		test('Executing a chain of interceptors', async () => {
-			fetchMockResponseJsonSuccess()
+		it('passes the result of each interceptor to the next one', async () => {
+			echo.interceptors.response.use('first', response => ({
+				...response,
+				data: { ...response.data, trace: 'first' }
+			}))
+			echo.interceptors.response.use('second', async response => ({
+				...response,
+				data: { ...response.data, trace: `${response.data.trace}>second` }
+			}))
 
-			const calls: string[] = []
+			const response = await send()
 
-			echo.interceptors.response.use('first', response => {
-				calls.push('first')
-				response.data.first = true
-				return response
-			})
-
-			echo.interceptors.response.use('second', response => {
-				calls.push('second')
-				response.data.second = true
-				return response
-			})
-
-			const response = await echo.get('/test')
-
-			expect(calls).toEqual(['first', 'second'])
-			expect(response.data).toEqual({
-				ok: true,
-				first: true,
-				second: true
-			})
+			expect(response.data).toEqual({ ok: true, trace: 'first>second' })
 		})
 
-		test('Intercepts errors', async () => {
-			fetchMockResponseJsonFailed()
-
-			const errorHandler = jest.fn(error => {
-				expect(error).toBeInstanceOf(EchoError)
-				expect(error.response?.status).toBe(404)
-				return { data: 'not-found-handled', status: 200 }
-			})
-
-			echo.interceptors.response.use('404-handler', null, errorHandler)
-
-			const response = await echo.get('/test')
-
-			expect(errorHandler).toHaveBeenCalledTimes(1)
-			expect(response.data).toBe('not-found-handled')
-		})
-
-		test('Intercepts several errors', async () => {
-			fetchMockResponseJsonFailed()
-
-			const errorHandler1 = jest.fn(error => error)
-			const errorHandler2 = jest.fn(error => {
-				expect(error).toBeInstanceOf(EchoError)
-				expect(error.response?.status).toBe(404)
-				return { data: 'not-found-handled', status: 200 }
-			})
-
-			echo.interceptors.response.use('handler1', null, errorHandler1)
-			echo.interceptors.response.use('handler2', null, errorHandler2)
-
-			const response = await echo.get('/test')
-
-			expect(errorHandler1).toHaveBeenCalledTimes(1)
-			expect(errorHandler2).toHaveBeenCalledTimes(1)
-			expect(response.data).toBe('not-found-handled')
-		})
-
-		test('Handles errors in the fulfilled chain', async () => {
-			const errorHandler = jest.fn(error => {
-				expect(error).toBeInstanceOf(Error)
-				return { data: 'handled', status: 200 }
-			})
-
+		it('resolves with whatever the interceptor returns', async () => {
 			echo.interceptors.response.use(
-				'error-thrower',
-				() => {
-					throw new Error('Response error')
-				},
-				errorHandler
+				'custom',
+				() => ({ custom: 'data' }) as never
 			)
 
-			const response = await echo.get('/test')
+			await expect(send()).resolves.toEqual({ custom: 'data' })
+		})
+	})
 
-			expect(errorHandler).toHaveBeenCalled()
+	describe('error routing', () => {
+		it('sends an unsuccessful response to response handlers only', async () => {
+			const requestHandler = vi.fn()
+			const responseHandler = vi.fn(() => ({ data: 'handled', status: 200 }))
+			echo.interceptors.request.use('req', null, requestHandler)
+			echo.interceptors.response.use('res', null, responseHandler)
+
+			mockFetchJsonFailedOnce()
+
+			const response = await echo.get('/resource')
+
+			expect(requestHandler).not.toHaveBeenCalled()
+			expect(responseHandler).toHaveBeenCalledTimes(1)
 			expect(response.data).toBe('handled')
-			expect(response.status).toBe(200)
 		})
 
-		test('Re-throws raw errors', async () => {
-			fetchMockResponseJsonFailed()
+		it('sends a network error to request handlers only', async () => {
+			const requestHandler = vi.fn(() => ({ data: 'handled', status: 200 }))
+			const responseHandler = vi.fn()
+			echo.interceptors.request.use('req', null, requestHandler)
+			echo.interceptors.response.use('res', null, responseHandler)
 
-			const errorHandler = jest.fn(error => error)
+			mockFetchRejectOnce()
 
-			echo.interceptors.response.use('pass-through', null, errorHandler)
+			const response = await echo.get('/resource')
 
-			await expect(echo.get('/test')).rejects.toThrow(EchoError)
-			expect(errorHandler).toHaveBeenCalled()
+			expect(requestHandler).toHaveBeenCalledTimes(1)
+			expect(responseHandler).not.toHaveBeenCalled()
+			expect(response.data).toBe('handled')
 		})
 
-		test('Adds, removes, and clears interceptors', async () => {
-			fetchMockResponseJsonSuccess()
-
-			const interceptor1 = jest.fn(response => {
-				response.data = { ...response.data, modifiedBy: 'interceptor1' }
-				return response
+		it('does not send the request when a request interceptor throws', async () => {
+			const failure = new Error('Request interceptor failed')
+			echo.interceptors.request.use('failing', () => {
+				throw failure
 			})
 
-			const interceptor2 = jest.fn(response => {
-				response.data = { ...response.data, modifiedBy: 'interceptor2' }
-				return response
-			})
-
-			echo.interceptors.response.use('id1', interceptor1)
-			await echo.get('/test')
-			expect(interceptor1).toHaveBeenCalledTimes(1)
-
-			echo.interceptors.response.eject('id1')
-			await echo.get('/test')
-			expect(interceptor1).toHaveBeenCalledTimes(1)
-
-			echo.interceptors.response.use('id2', interceptor2)
-			await echo.get('/test')
-			expect(interceptor2).toHaveBeenCalledTimes(1)
-
-			echo.interceptors.response.clear()
-			await echo.get('/test')
-			expect(interceptor1).toHaveBeenCalledTimes(1)
-			expect(interceptor2).toHaveBeenCalledTimes(1)
-		})
-	})
-
-	describe('Interceptor management', () => {
-		test('Removing non-existent interceptors does not cause an error', () => {
-			expect(() => {
-				echo.interceptors.request.eject('non-existent-id')
-			}).not.toThrow()
-
-			expect(() => {
-				echo.interceptors.request.clear()
-			}).not.toThrow()
+			await expect(echo.get('/resource')).rejects.toBe(failure)
+			expect(fetchMock).not.toHaveBeenCalled()
 		})
 
-		test('Re-adding the interceptor with the same key replaces the old one', async () => {
-			fetchMockResponseJsonSuccess()
-
-			const firstInterceptor = jest.fn(config => {
-				config.headers = { ...config.headers, 'Content-Type': 'first' }
-				return config
-			})
-
-			const secondInterceptor = jest.fn(config => {
-				config.headers = { ...config.headers, 'X-Second': 'second' }
-				return config
-			})
-
-			echo.interceptors.request.use('same-key', firstInterceptor)
-			echo.interceptors.request.use('same-key', secondInterceptor)
-
-			await echo.get('/test')
-
-			expect(firstInterceptor).not.toHaveBeenCalled()
-			expect(secondInterceptor).toHaveBeenCalledTimes(1)
-			fetchMockCheckRequest(undefined, {
-				headers: expect.objectContaining({
-					'Content-Type': 'application/json',
-					'X-Second': 'second'
-				})
-			})
-		})
-
-		test('Independence of interceptors', async () => {
-			fetchMockResponseJsonSuccess()
-
-			const requestInterceptor = jest.fn()
-			const responseInterceptor = jest.fn()
-
-			echo.interceptors.request.use('req', requestInterceptor)
-			echo.interceptors.response.use('resp', responseInterceptor)
-
-			echo.interceptors.request.clear()
-
-			await echo.get('/test')
-			expect(requestInterceptor).not.toHaveBeenCalled()
-			expect(responseInterceptor).toHaveBeenCalled()
-		})
-
-		test('Interceptors persist between requests', async () => {
-			fetchMockResponseJsonSuccess()
-
-			const interceptor = jest.fn(config => {
-				config.headers = { ...config.headers, 'X-Persistent': 'yes' }
-				return config
-			})
-
-			echo.interceptors.request.use('persistent', interceptor)
-
-			// Первый запрос
-			await echo.get('/test1')
-			expect(interceptor).toHaveBeenCalledTimes(1)
-
-			// Второй запрос
-			await echo.get('/test2')
-			expect(interceptor).toHaveBeenCalledTimes(2)
-
-			// Третий запрос
-			echo.interceptors.request.clear()
-			await echo.get('/test3')
-			expect(interceptor).toHaveBeenCalledTimes(2)
-		})
-	})
-
-	describe('Combined scenarios', () => {
-		test('Authorization with token renewal', async () => {
-			let token = 'expired-token'
-
-			echo.interceptors.request.use('auth', config => {
-				config.headers = {
-					...config.headers,
-					Authorization: `Bearer ${token}`
-				}
-				return config
-			})
-
-			echo.interceptors.response.use('auth', null, async reject => {
-				if (isEchoError(reject) && reject.response?.status === 401) {
-					token = 'new-token'
-					return echo.request(reject.config)
-				}
-				throw reject
-			})
-
-			fetchMock.mockResponseOnce(JSON.stringify({ error: 'Token expired' }), {
-				status: 401,
-				headers: { 'Content-Type': 'application/json' }
-			})
-			fetchMock.mockResponseOnce(JSON.stringify({ ok: true }), {
-				status: 200,
-				headers: { 'Content-Type': 'application/json' }
-			})
-
-			const response = await echo.get('/protected')
-
-			expect(response.status).toBe(200)
-			expect(response.data).toEqual({ ok: true })
-			expect(fetchMock).toHaveBeenCalledTimes(2)
-
-			const firstCall = fetchMock.mock.calls[0]?.[1] as any
-			const secondCall = fetchMock.mock.calls[1]?.[1] as any
-
-			expect(firstCall.headers.Authorization).toBe('Bearer expired-token')
-			expect(secondCall.headers.Authorization).toBe('Bearer new-token')
-		})
-
-		test('Does not loop when retry also returns 401', async () => {
-			type OriginConfig = Parameters<typeof echo.request>[0] & {
-				_isRetry?: boolean
-			}
-
-			let refreshCalled = 0
-			let token = 'expired-token'
-
-			const refresh = async () => {
-				refreshCalled++
-				token = 'new-token'
-			}
-
-			echo.interceptors.request.use('auth', config => {
-				config.headers = {
-					...config.headers,
-					Authorization: `Bearer ${token}`
-				}
-				return config
-			})
-
-			echo.interceptors.response.use('auth', null, async reject => {
-				if (isEchoError(reject)) {
-					const originConfig = reject.config as OriginConfig
-					const status401 = reject.response?.status === 401
-					const validRequest = !originConfig._isRetry && status401
-
-					if (!validRequest) throw reject // ← бросаем, не возвращаем
-					originConfig._isRetry = true
-
-					if (reject.message === 'Jwt expired') {
-						await refresh()
-						return await echo.request(originConfig)
-					}
-				}
-				return reject
-			})
-
-			fetchMock.mockResponseOnce(JSON.stringify({ message: 'Jwt expired' }), {
-				status: 401,
-				headers: { 'Content-Type': 'application/json' }
-			})
-			fetchMock.mockResponseOnce(JSON.stringify({ message: 'Jwt expired' }), {
-				status: 401,
-				headers: { 'Content-Type': 'application/json' }
-			})
-
-			await expect(echo.get('/protected')).rejects.toMatchObject({
-				message: 'Jwt expired'
-			})
-
-			// Ровно 2 вызова — цикла нет
-			expect(fetchMock).toHaveBeenCalledTimes(2)
-			// refresh только на первый 401
-			expect(refreshCalled).toBe(1)
-
-			const firstCall = fetchMock.mock.calls[0]?.[1] as any
-			const secondCall = fetchMock.mock.calls[1]?.[1] as any
-
-			expect(firstCall.headers.Authorization).toBe('Bearer expired-token')
-			expect(secondCall.headers.Authorization).toBe('Bearer new-token')
-		})
-
-		test('Does not retry when refresh itself fails', async () => {
-			type OriginConfig = Parameters<typeof echo.request>[0] & {
-				_isRetry?: boolean
-			}
-
-			let loggedOut = false
-
-			const refresh = async () => {
-				throw new Error('Refresh failed')
-			}
-
-			echo.interceptors.response.use('auth-fail', null, async reject => {
-				if (isEchoError(reject)) {
-					const originConfig = reject.config as OriginConfig
-					const validRequest =
-						!originConfig._isRetry && reject.response?.status === 401
-
-					if (!validRequest) throw reject
-					originConfig._isRetry = true
-
-					if (reject.message === 'Jwt expired') {
-						try {
-							await refresh()
-							return await echo.request(originConfig)
-						} catch {
-							loggedOut = true
-						}
-					}
-				}
-				return reject
-			})
-
-			fetchMock.mockResponseOnce(JSON.stringify({ message: 'Jwt expired' }), {
-				status: 401,
-				headers: { 'Content-Type': 'application/json' }
-			})
-
-			await expect(echo.get('/protected')).rejects.toMatchObject({
-				message: 'Jwt expired'
-			})
-
-			// refresh упал → retry не случился
-			expect(fetchMock).toHaveBeenCalledTimes(1)
-			expect(loggedOut).toBe(true)
-		})
-
-		test('Returns data from retry after successful refresh', async () => {
-			type OriginConfig = Parameters<typeof echo.request>[0] & {
-				_isRetry?: boolean
-			}
-
-			let refreshCalled = 0
-			let token = 'expired-token'
-
-			const refresh = async () => {
-				refreshCalled++
-				token = 'new-token'
-			}
-
-			echo.interceptors.request.use('auth', config => {
-				config.headers = {
-					...config.headers,
-					Authorization: `Bearer ${token}`
-				}
-				return config
-			})
-
-			echo.interceptors.response.use('auth', null, async reject => {
-				if (isEchoError(reject)) {
-					const originConfig = reject.config as OriginConfig
-					const validRequest =
-						!originConfig._isRetry && reject.response?.status === 401
-
-					if (!validRequest) throw reject
-					originConfig._isRetry = true
-
-					if (reject.message === 'Jwt expired') {
-						await refresh()
-						return await echo.request(originConfig)
-					}
-				}
-				throw reject
-			})
-
-			fetchMock.mockResponseOnce(JSON.stringify({ message: 'Jwt expired' }), {
-				status: 401,
-				headers: { 'Content-Type': 'application/json' }
-			})
-			fetchMock.mockResponseOnce(
-				JSON.stringify({ user: 'admin', role: 'admin' }),
-				{
-					status: 200,
-					headers: { 'Content-Type': 'application/json' }
-				}
+		it('sends the value returned by a request handler instead of the request', async () => {
+			const onReject = vi.fn(_ => ({
+				method: 'GET',
+				url: 'https://fallback.example.com/resource'
+			}))
+			echo.interceptors.request.use(
+				'failing',
+				() => {
+					throw new Error('Request interceptor failed')
+				},
+				onReject
 			)
 
-			const response = await echo.get('/protected')
+			mockFetchJsonSuccessOnce()
 
-			expect(fetchMock).toHaveBeenCalledTimes(2)
-			expect(response.status).toBe(200)
-			expect(response.data).toEqual({ user: 'admin', role: 'admin' }) // ← данные дошли
+			await echo.get('/resource')
 
-			expect(refreshCalled).toBe(1)
-
-			const firstCall = fetchMock.mock.calls[0]?.[1] as any
-			const secondCall = fetchMock.mock.calls[1]?.[1] as any
-
-			expect(firstCall.headers.Authorization).toBe('Bearer expired-token')
-			expect(secondCall.headers.Authorization).toBe('Bearer new-token')
+			expect(onReject).toHaveBeenCalledTimes(1)
+			expect(onReject.mock.calls[0]?.[0].message).toBe(
+				'Request interceptor failed'
+			)
+			expect(fetchCall().url).toBe('https://fallback.example.com/resource')
 		})
-	})
 
-	describe('Edge cases', () => {
-		test('The interceptor throws a non-Error', async () => {
-			echo.interceptors.response.use('throw-non-error', () => {
+		it('sends an error thrown by a response interceptor to response handlers', async () => {
+			const onRequest = vi.fn()
+			const onReject = vi.fn(_ => ({
+				data: 'handled',
+				status: 200
+			}))
+			echo.interceptors.request.use('req', null, onRequest)
+			echo.interceptors.response.use(
+				'failing',
+				() => {
+					throw new Error('Response interceptor failed')
+				},
+				onReject
+			)
+
+			const response = await send()
+
+			expect(onRequest).not.toHaveBeenCalled()
+			expect(onReject).toHaveBeenCalledTimes(1)
+			expect(onReject.mock.calls[0]?.[0].message).toBe(
+				'Response interceptor failed'
+			)
+			expect(response.data).toBe('handled')
+		})
+
+		it('rethrows a non-Error when the handler returns it unchanged', async () => {
+			echo.interceptors.response.use(
+				'throw-string',
+				() => {
+					throw 'string error'
+				},
+				error => error
+			)
+
+			await expect(send()).rejects.toBe('string error')
+		})
+
+		it('rethrows a non-Error thrown by an interceptor as is', async () => {
+			echo.interceptors.response.use('throw-string', () => {
 				throw 'string error'
 			})
 
-			fetchMockResponseJsonSuccess()
+			await expect(send()).rejects.toBe('string error')
+		})
+	})
 
-			await expect(echo.get('/test')).rejects.toBe('string error')
+	describe.each([
+		{
+			kind: 'request',
+			trigger: 'a network error',
+			arrange: () => {
+				mockFetchRejectOnce()
+			},
+			message: 'Network Error'
+		},
+		{
+			kind: 'response',
+			trigger: 'an unsuccessful response',
+			arrange: () => {
+				mockFetchJsonFailedOnce()
+			},
+			message: 'Not Found'
+		}
+	] as const)(
+		'rejection handlers of $kind interceptors ($trigger)',
+		({ kind, arrange, message }) => {
+			const onRejected = (key: string, handler: (error: unknown) => unknown) =>
+				echo.interceptors[kind].use(key, null, handler)
+
+			it('receives an EchoError', async () => {
+				const handler = vi.fn(error => error)
+				onRejected('handler', handler)
+				arrange()
+
+				await expect(echo.get('/resource')).rejects.toBeInstanceOf(EchoError)
+
+				expect(handler).toHaveBeenCalledTimes(1)
+				const error = handler.mock.calls[0]?.[0]
+				expect(isEchoError(error)).toBe(true)
+				expect(error.message).toBe(message)
+			})
+
+			it('resolves with the value returned by the handler', async () => {
+				onRejected('handler', () => ({ data: 'recovered', status: 200 }))
+				arrange()
+
+				await expect(echo.get('/resource')).resolves.toEqual({
+					data: 'recovered',
+					status: 200
+				})
+			})
+
+			it('rethrows the error when the handler returns it unchanged', async () => {
+				const handler = vi.fn(error => error)
+				onRejected('handler', handler)
+				arrange()
+
+				await expect(echo.get('/resource')).rejects.toMatchObject({
+					name: 'EchoError',
+					message
+				})
+			})
+
+			it('passes the error through the handlers until one of them recovers', async () => {
+				const passThrough = vi.fn(error => error)
+				const recover = vi.fn((_error: unknown) => ({
+					data: 'recovered',
+					status: 200
+				}))
+				onRejected('pass-through', passThrough)
+				onRejected('recover', recover)
+				arrange()
+
+				const response = await echo.get('/resource')
+
+				expect(passThrough).toHaveBeenCalledTimes(1)
+				expect(recover).toHaveBeenCalledTimes(1)
+				expect(recover.mock.calls[0]?.[0]).toBe(passThrough.mock.calls[0]?.[0])
+				expect(response.data).toBe('recovered')
+			})
+
+			it('throws an Error returned by the handler instead of the original one', async () => {
+				const replacement = new SyntaxError('Replaced')
+				onRejected('handler', () => replacement)
+				arrange()
+
+				await expect(echo.get('/resource')).rejects.toBe(replacement)
+			})
+
+			it('propagates an error thrown by the handler', async () => {
+				const failure = new Error('Handler failed')
+				onRejected('handler', () => {
+					throw failure
+				})
+				arrange()
+
+				await expect(echo.get('/resource')).rejects.toBe(failure)
+			})
+
+			it('resolves undefined when the handler returns undefined', async () => {
+				onRejected('handler', () => undefined)
+				arrange()
+
+				await expect(echo.get('/resource')).resolves.toBeUndefined()
+			})
+		}
+	)
+
+	describe('retrying a request after refreshing the token', () => {
+		type RetryConfig = EchoConfig & { _isRetry?: boolean }
+
+		let refreshCalls: number
+		let refresh: () => Promise<string>
+
+		beforeEach(() => {
+			refreshCalls = 0
+			refresh = async () => {
+				refreshCalls++
+				return 'new-token'
+			}
+
+			let token = 'expired-token'
+
+			echo.interceptors.request.use('auth', config => ({
+				...config,
+				headers: { ...config.headers, Authorization: `Bearer ${token}` }
+			}))
+			echo.interceptors.response.use('auth', null, async error => {
+				if (!isEchoError(error) || error.response?.status !== 401) return error
+
+				const config = error.config as RetryConfig
+
+				if (config._isRetry) return error
+				config._isRetry = true
+
+				try {
+					token = await refresh()
+				} catch {
+					return error
+				}
+
+				return await echo.request(config)
+			})
 		})
 
-		test('The interceptor does not return an EchoResponse', async () => {
-			echo.interceptors.response.use('weird', () => {
-				return { custom: 'data' } as any
-			})
+		const sentAuthorizations = () =>
+			fetchMock.mock.calls.map(
+				([, init]) => (init?.headers as Record<string, string>).Authorization
+			)
 
-			fetchMockResponseJsonSuccess()
+		it('retries once with the new token and resolves with the retried response', async () => {
+			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })
+			mockFetchJsonOnce({ user: 'admin' })
 
-			const response = await echo.get('/test')
+			const response = await echo.get('/protected')
 
-			expect(response).toEqual({ custom: 'data' })
+			expect(response.status).toBe(200)
+			expect(response.data).toEqual({ user: 'admin' })
+			expect(refreshCalls).toBe(1)
+			expect(sentAuthorizations()).toEqual([
+				'Bearer expired-token',
+				'Bearer new-token'
+			])
 		})
 
-		test('Interceptors give an error', async () => {
-			const requestRejectInterceptor = jest.fn(() => {
-				return new SyntaxError('Reject request')
+		it('applies response interceptors to the retried response only once', async () => {
+			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })
+			mockFetchJsonOnce({ payload: { user: 'admin' } })
+
+			const onResponse = vi.fn(response => ({
+				...response,
+				data: response.data.payload
+			}))
+
+			echo.interceptors.response.use('unwrap', onResponse)
+
+			const response = await echo.get('/protected')
+
+			expect(onResponse).toHaveBeenCalledTimes(1)
+			expect(response.data).toEqual({ user: 'admin' })
+		})
+
+		it('does not retry again when the retried request fails with 401 too', async () => {
+			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })
+			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })
+
+			await expect(echo.get('/protected')).rejects.toMatchObject({
+				message: 'Jwt expired',
+				response: { status: 401 },
+				config: { _isRetry: true }
 			})
-			const responseRejectInterceptor = jest.fn(() => {
-				return new SyntaxError('Reject response')
+
+			expect(fetchMock).toHaveBeenCalledTimes(2)
+			expect(refreshCalls).toBe(1)
+			expect(sentAuthorizations()).toEqual([
+				'Bearer expired-token',
+				'Bearer new-token'
+			])
+		})
+
+		it('rejects with the original error when the refresh fails', async () => {
+			refresh = async () => {
+				refreshCalls++
+
+				throw new Error('Refresh failed')
+			}
+			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })
+
+			await expect(echo.get('/protected')).rejects.toMatchObject({
+				message: 'Jwt expired'
 			})
 
-			echo.interceptors.request.use(
-				'request-thrower',
-				null,
-				requestRejectInterceptor
-			)
-			echo.interceptors.response.use(
-				'response-thrower',
-				null,
-				responseRejectInterceptor
-			)
-
-			fetchMockRequestNetworkError()
-
-			await expect(echo.get('/test')).rejects.toThrow('Reject request')
-			expect(requestRejectInterceptor).toHaveBeenCalledTimes(1)
-
-			fetchMockResponseJsonFailed()
-
-			await expect(echo.get('/test')).rejects.toThrow('Reject response')
-			expect(responseRejectInterceptor).toHaveBeenCalledTimes(1)
+			expect(fetchMock).toHaveBeenCalledTimes(1)
+			expect(refreshCalls).toBe(1)
 		})
 	})
 })

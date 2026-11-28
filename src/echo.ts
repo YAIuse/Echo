@@ -1,55 +1,51 @@
-import { EchoClient, EchoMethods } from './client'
-import { EchoError, isEchoError } from './error'
+import { EchoClient, EchoMethods } from './client.ts'
+import { EchoError, isEchoError } from './error.ts'
 import type {
 	EchoConfig,
 	EchoCreateConfig,
-	EchoInterceptors,
+	EchoInterceptorsType,
+	EchoRequest,
 	EchoRequestInterceptors,
 	EchoResponse,
 	EchoResponseInterceptors
-} from './types'
-import { deepMerge } from './utils/deepMerge'
-import { errorMessage } from './utils/errorMessage'
+} from './types.ts'
+import { buildRequest } from './utils/buildRequest.ts'
+import { deepMerge } from './utils/deepMerge.ts'
+import { getErrorMessage } from './utils/getErrorMessage.ts'
 
 export type EchoInstance = ReturnType<Echo['create']>
 
 export class Echo extends EchoClient {
 	create = (createConfig: EchoCreateConfig = {}) => {
-		const requestINTS: EchoRequestInterceptors = new Map()
-		const responseINTS: EchoResponseInterceptors = new Map()
+		const requestInterceptors: EchoRequestInterceptors = new Map()
+		const responseInterceptors: EchoResponseInterceptors = new Map()
 
-		const runFulfilled = async <T extends EchoConfig | EchoResponse>(
-			type: EchoInterceptors,
-			input: T
-		) => {
-			const interceptors = type === 'request' ? requestINTS : responseINTS
+		const getInterceptor = (type: EchoInterceptorsType) =>
+			type === 'request' ? requestInterceptors : responseInterceptors
 
-			for (const [_, { onFulfilled }] of interceptors) {
+		const runFulfilled = async <T>(type: EchoInterceptorsType, input: T) => {
+			const interceptors = getInterceptor(type)
+
+			for (const { onFulfilled } of interceptors.values()) {
 				if (!onFulfilled) continue
 				input = (await onFulfilled(input as any)) as T
 			}
 			return input
 		}
 
-		const runRejected = async (type: EchoInterceptors, input: EchoError) => {
-			const interceptors = type === 'request' ? requestINTS : responseINTS
+		const runRejected = async (type: EchoInterceptorsType, error: unknown) => {
+			const interceptors = getInterceptor(type)
 
-			let isHandled = false
-
-			for (const [_, { onRejected }] of interceptors) {
+			for (const { onRejected } of interceptors.values()) {
 				if (!onRejected) continue
 
-				const result = await onRejected(input)
-
-				if (result !== input) {
-					input = result
-					isHandled = true
-				}
+				const result = await onRejected(error)
+				if (result === error) continue
+				if (!(result instanceof Error)) return result
+				error = result
 			}
 
-			if (!isHandled || input instanceof Error) throw input
-
-			return input
+			throw error
 		}
 
 		const request = async <T>(
@@ -57,23 +53,31 @@ export class Echo extends EchoClient {
 		): Promise<EchoResponse<T>> => {
 			const config = deepMerge(createConfig, configure)
 
-			const intsConfig = await runFulfilled('request', config).catch(
-				async error => await runRejected('request', error)
-			)
+			const finalRequest = await runFulfilled(
+				'request',
+				buildRequest(config)
+			).catch(error => runRejected('request', error))
 
-			const request = this.configurator(intsConfig)
+			let response: EchoResponse<T>
+			try {
+				response = await this.send<T>(config, finalRequest)
+			} catch (error) {
+				return isEchoError(error)
+					? await runRejected('response', error)
+					: await runRejected(
+							'request',
+							new EchoError(
+								getErrorMessage(error),
+								config,
+								finalRequest,
+								undefined,
+								{ cause: error }
+							)
+						)
+			}
 
-			const response = await this.fetch<T>(config, request).catch(async err => {
-				if (isEchoError(err)) return await runRejected('response', err)
-
-				return await runRejected(
-					'request',
-					new EchoError(errorMessage(err), config, request)
-				)
-			})
-
-			return await runFulfilled('response', response).catch(
-				async error => await runRejected('response', error)
+			return await runFulfilled('response', response).catch(error =>
+				runRejected('response', error)
 			)
 		}
 
@@ -84,16 +88,17 @@ export class Echo extends EchoClient {
 					use: (
 						key: string,
 						onFulfilled?:
-							((value: EchoConfig) => EchoConfig | Promise<EchoConfig>) | null,
-						onRejected?: null | ((error: any) => any)
+							| ((value: EchoRequest) => EchoRequest | Promise<EchoRequest>)
+							| null,
+						onRejected?: null | ((error: unknown) => any)
 					) => {
-						requestINTS.set(key, {
+						requestInterceptors.set(key, {
 							onFulfilled,
 							onRejected
 						})
 					},
-					eject: (key: string) => requestINTS.delete(key),
-					clear: () => requestINTS.clear()
+					eject: (key: string) => requestInterceptors.delete(key),
+					clear: () => requestInterceptors.clear()
 				},
 				response: {
 					use: (
@@ -101,15 +106,15 @@ export class Echo extends EchoClient {
 						onFulfilled?:
 							| null
 							| ((value: EchoResponse) => EchoResponse | Promise<EchoResponse>),
-						onRejected?: null | ((error: any) => any)
+						onRejected?: null | ((error: unknown) => any)
 					) => {
-						responseINTS.set(key, {
+						responseInterceptors.set(key, {
 							onFulfilled,
 							onRejected
 						})
 					},
-					eject: (key: string) => responseINTS.delete(key),
-					clear: () => responseINTS.clear()
+					eject: (key: string) => responseInterceptors.delete(key),
+					clear: () => responseInterceptors.clear()
 				}
 			}
 		}

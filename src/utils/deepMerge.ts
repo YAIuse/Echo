@@ -1,5 +1,21 @@
 type PlainObject = Record<string, unknown>
 
+const isPlainObject = (value: unknown): value is PlainObject => {
+	if (value === null || typeof value !== 'object') return false
+	const proto = Object.getPrototypeOf(value)
+	return proto === Object.prototype || proto === null
+}
+
+const clonePlain = <T>(value: T): T => {
+	if (!isPlainObject(value)) return value
+
+	return Object.fromEntries(
+		Object.entries(value)
+			.filter(([key]) => key !== '__proto__')
+			.map(([key, item]) => [key, clonePlain(item)])
+	) as T
+}
+
 type DeepMerge<T, S> = {
 	[K in keyof T | keyof S]: K extends keyof S
 		? K extends keyof T
@@ -14,33 +30,26 @@ type DeepMerge<T, S> = {
 			: never
 }
 
-const isPlainObject = (value: unknown): value is PlainObject => {
-	if (value === null || typeof value !== 'object') return false
-	const proto = Object.getPrototypeOf(value)
-	return proto === Object.prototype || proto === null
-}
+function mergeInto(target: PlainObject, source: PlainObject): PlainObject {
+	for (const [key, sourceValue] of Object.entries(source)) {
+		if (key === '__proto__') continue
 
-const clone = <T>(value: T): T => {
-	if (isPlainObject(value)) {
-		return Object.fromEntries(
-			Object.entries(value).map(([k, v]) => [k, clone(v)])
-		) as T
+		const targetValue = target[key]
+
+		target[key] =
+			isPlainObject(targetValue) && isPlainObject(sourceValue)
+				? mergeInto(targetValue, sourceValue)
+				: clonePlain(sourceValue)
 	}
-	return value
+
+	return target
 }
 
-export function deepMerge<T extends PlainObject, S extends PlainObject>(
+export function deepMerge<T extends object, S extends object>(
 	target: T,
 	source: S
 ): DeepMerge<T, S> {
-	const result = clone<PlainObject>(target)
+	const result = clonePlain({ ...target }) as PlainObject
 
-	for (const [key, srcValue] of Object.entries(source)) {
-		const tgtValue = result[key]
-		result[key] =
-			isPlainObject(tgtValue) && isPlainObject(srcValue)
-				? deepMerge(tgtValue, srcValue)
-				: srcValue
-	}
-	return result as DeepMerge<T, S>
+	return mergeInto(result, source as PlainObject) as DeepMerge<T, S>
 }

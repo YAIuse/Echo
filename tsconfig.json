@@ -15,12 +15,13 @@
 		"noUncheckedSideEffectImports": true,
 		"noFallthroughCasesInSwitch": true,
 		"useUnknownInCatchVariables": true,
+		"allowImportingTsExtensions": true,
 
 		"noEmit": true,
 		"verbatimModuleSyntax": true,
 
 		"rootDir": "./",
-		"types": ["node", "jest"]
+		"types": ["node"]
 	},
 	"include": ["**/*.ts"],
 	"exclude": ["node_modules", "dist"]
