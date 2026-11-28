@@ -1,5 +1,7 @@
 import type { EchoSearchParams } from '../types.ts'
 
+import { toURLSearchParams } from './helpers.ts'
+
 const ABSOLUTE_URL = /^([a-z][a-z\d+\-.]*:)?\/\//i
 
 function splitAtFirst(str: string, separator: string): [string, string] {
@@ -16,37 +18,26 @@ function splitUrl(url: string) {
 
 function joinBaseUrl(baseURL: string | undefined, url: string) {
 	if (!baseURL || ABSOLUTE_URL.test(url)) return url
-
 	return `${baseURL.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`
-}
-
-function trimTrailingSlash(url: string) {
-	const { path, query, hash } = splitUrl(url)
-
-	return `${path.replace(/(.)\/+$/, '$1')}${query}${hash}`
 }
 
 function appendSearchParams(url: string, params?: EchoSearchParams) {
 	if (!params) return url
 
+	const searchParams =
+		params instanceof URLSearchParams ? params : toURLSearchParams(params)
+
+	const added = searchParams.toString().replace(/\+/g, '%20')
+	if (!added) return url
+
 	const { path, query, hash } = splitUrl(url)
-	const added = new URLSearchParams()
+	const search = [query.slice(1), added].filter(Boolean).join('&')
 
-	for (const [key, value] of Object.entries(params)) {
-		for (const item of Array.isArray(value) ? value : [value]) {
-			if (item != null && item !== '') added.append(key, String(item))
-		}
-	}
-
-	const search = [query.slice(1), added.toString().replace(/\+/g, '%20')]
-		.filter(Boolean)
-		.join('&')
-
-	return `${path}${search ? `?${search}` : ''}${hash}`
+	return `${path}?${search}${hash}`
 }
 
 export const buildUrl = (
 	baseURL: string | undefined,
 	url: string,
 	params?: EchoSearchParams
-) => appendSearchParams(trimTrailingSlash(joinBaseUrl(baseURL, url)), params)
+) => appendSearchParams(joinBaseUrl(baseURL, url), params)

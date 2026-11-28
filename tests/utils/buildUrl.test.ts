@@ -95,28 +95,28 @@ describe('buildUrl', () => {
 	describe('trailing slash', () => {
 		it.each([
 			{
-				name: 'removes a single trailing slash',
+				name: 'preserves a single trailing slash',
 				baseURL: API_URL,
 				url: '/v1/resource/',
-				expected: RESOURCE_URL
+				expected: `${RESOURCE_URL}/`
 			},
 			{
-				name: 'removes repeated trailing slashes',
+				name: 'preserves repeated trailing slashes',
 				baseURL: API_URL,
 				url: '/v1/resource///',
-				expected: RESOURCE_URL
+				expected: `${RESOURCE_URL}///`
 			},
 			{
-				name: 'removes the slash after the origin',
+				name: 'preserves the slash after the origin',
 				baseURL: undefined,
 				url: 'https://example.com/',
-				expected: 'https://example.com'
+				expected: 'https://example.com/'
 			},
 			{
-				name: 'removes the slash when url is empty',
+				name: 'preserves the trailing slash when url is empty',
 				baseURL: `${API_URL}/`,
 				url: '',
-				expected: API_URL
+				expected: `${API_URL}/`
 			},
 			{
 				name: 'keeps the root path "/" of a relative url',
@@ -153,19 +153,19 @@ describe('buildUrl', () => {
 				expected: `${RESOURCE_URL}?existing=1#section`
 			},
 			{
-				name: 'removes the trailing slash before the query string',
+				name: 'preserves the trailing slash before the query string',
 				url: '/v1/resource/?existing=1',
-				expected: `${RESOURCE_URL}?existing=1`
+				expected: `${RESOURCE_URL}/?existing=1`
 			},
 			{
-				name: 'removes the trailing slash before the hash',
+				name: 'preserves the trailing slash before the hash',
 				url: '/v1/resource/#section',
-				expected: `${RESOURCE_URL}#section`
+				expected: `${RESOURCE_URL}/#section`
 			},
 			{
-				name: 'removes the trailing slash before the query string and the hash',
+				name: 'preserves the trailing slash before the query string and the hash',
 				url: '/v1/resource/?existing=1#section',
-				expected: `${RESOURCE_URL}?existing=1#section`
+				expected: `${RESOURCE_URL}/?existing=1#section`
 			},
 			{
 				name: 'does not touch slashes inside the query string and the hash',
@@ -189,9 +189,9 @@ describe('buildUrl', () => {
 					expected: '?search=test&page=10'
 				},
 				{
-					name: 'zero and false',
-					params: { count: 0, enabled: false },
-					expected: '?count=0&enabled=false'
+					name: 'empty string, zero and false',
+					params: { count: 0, enabled: false, search: '' },
+					expected: '?count=0&enabled=false&search='
 				},
 				{
 					name: 'arrays as repeated keys',
@@ -211,9 +211,9 @@ describe('buildUrl', () => {
 					expected: '?search=test'
 				},
 				{
-					name: 'empty strings, undefined and null inside arrays',
+					name: 'undefined and null inside arrays',
 					params: { tags: ['foo', '', 'bar', undefined, null, 'baz'] },
-					expected: '?tags=foo&tags=bar&tags=baz'
+					expected: '?tags=foo&tags=&tags=bar&tags=baz'
 				}
 			])('skips $name', ({ params, expected }) => {
 				expect(build(params)).toBe(`${RESOURCE_URL}${expected}`)
@@ -231,7 +231,7 @@ describe('buildUrl', () => {
 				{ name: 'params is an empty object', params: {} },
 				{
 					name: 'every value is skipped',
-					params: { search: '', tags: [], value: null, count: undefined }
+					params: { tags: [], value: null, count: undefined }
 				}
 			])('adds no query string when $name', ({ params }) => {
 				expect(build(params)).toBe(RESOURCE_URL)
@@ -286,10 +286,10 @@ describe('buildUrl', () => {
 					expected: `${RESOURCE_URL}?page=2#section`
 				},
 				{
-					name: 'removes the trailing slash and keeps the query string and the hash',
+					name: 'preserves the trailing slash and keeps the query string and the hash',
 					url: `${RESOURCE_URL}/?search=test#section`,
 					params: { page: 2 },
-					expected: `${RESOURCE_URL}?search=test&page=2#section`
+					expected: `${RESOURCE_URL}/?search=test&page=2#section`
 				},
 				{
 					name: 'keeps the existing query string as is, without re-encoding',
@@ -314,12 +314,35 @@ describe('buildUrl', () => {
 			})
 		})
 
+		describe('URLSearchParams', () => {
+			it('uses URLSearchParams instance directly', () => {
+				const params = new URLSearchParams()
+				params.append('tag', 'foo')
+				params.append('tag', 'bar')
+				params.append('search', 'hello world')
+
+				expect(build(params)).toBe(
+					`${RESOURCE_URL}?tag=foo&tag=bar&search=hello%20world`
+				)
+			})
+
+			it('adds no query string when URLSearchParams is empty', () => {
+				expect(build(new URLSearchParams())).toBe(RESOURCE_URL)
+			})
+		})
+
+		it('preserves an empty query string when params are empty', () => {
+			expect(buildUrl(undefined, `${RESOURCE_URL}?`, {})).toBe(
+				`${RESOURCE_URL}?`
+			)
+		})
+
 		it('works together with baseURL', () => {
 			const result = buildUrl(`${API_URL}/`, '/v1/resource/#section', {
 				page: 2
 			})
 
-			expect(result).toBe(`${RESOURCE_URL}?page=2#section`)
+			expect(result).toBe(`${RESOURCE_URL}/?page=2#section`)
 		})
 	})
 })

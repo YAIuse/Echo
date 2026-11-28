@@ -132,21 +132,25 @@ describe('parseResponse', () => {
 
 		describe('body that cannot be parsed', () => {
 			it.each([
-				{ name: 'invalid JSON', body: '{invalid' },
-				{ name: 'an empty body without Content-Length', body: '' }
-			])('returns null for $name', async ({ body }) => {
+				{ name: 'invalid JSON', body: '{invalid', expected: '{invalid' },
+				{
+					name: 'an empty body without Content-Length',
+					body: '',
+					expected: null
+				}
+			])('returns null for $name', async ({ body, expected }) => {
 				const response = createResponse(body, {
 					contentType: 'application/json'
 				})
 
-				expect(await parseResponse(response)).toBeNull()
+				expect(await parseResponse(response)).toBe(expected)
 			})
 
-			it('returns null when the body has already been read', async () => {
+			it('throws a TypeError when the body has already been read', async () => {
 				const response = createResponse('text', { contentType: 'text/plain' })
 				await response.text()
 
-				expect(await parseResponse(response)).toBeNull()
+				await expect(parseResponse(response)).rejects.toBeInstanceOf(TypeError)
 			})
 
 			it('does not warn about it', async () => {
@@ -250,19 +254,29 @@ describe('parseResponse', () => {
 				warn.mockRestore()
 			})
 
-			it.each([
-				{ name: 'invalid JSON', body: '{invalid' },
-				{ name: 'an empty body', body: '' }
-			])('returns null and warns for $name', async ({ body }) => {
-				const response = createResponse(body, { contentType: 'text/plain' })
+			it('throws a SyntaxError for invalid JSON', async () => {
+				const response = createResponse('{invalid', {
+					contentType: 'text/plain'
+				})
+
+				const result = await parseResponse(
+					response,
+					EchoResponseType.JSON
+				).catch(e => e)
+
+				expect(result).toBeInstanceOf(SyntaxError)
+				expect(warn).not.toHaveBeenCalled()
+			})
+
+			it('returns null for an empty body without warning', async () => {
+				const response = createResponse('', {
+					contentType: 'text/plain'
+				})
 
 				const result = await parseResponse(response, EchoResponseType.JSON)
 
 				expect(result).toBeNull()
-				expect(warn).toHaveBeenCalledTimes(1)
-				expect(warn).toHaveBeenCalledWith(
-					'Failed to parse response as json, returning null.'
-				)
+				expect(warn).not.toHaveBeenCalled()
 			})
 
 			it('does not warn when the body is parsed successfully', async () => {

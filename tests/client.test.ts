@@ -22,6 +22,7 @@ import {
 
 const BASE_URL = 'https://api.example.com/api'
 const DEFAULT_HEADERS = { 'Content-Type': 'application/json' }
+const EXPECTED_HEADERS = { 'content-type': 'application/json' }
 const RESOURCE_URL = `${BASE_URL}/resource`
 const JSON_BODY = { name: 'Echo' }
 
@@ -42,6 +43,18 @@ const methodCases = [
 		body: undefined,
 		invoke: (client: EchoMethods, options?: EchoRequestOptions) =>
 			client.get('/resource', options)
+	},
+	{
+		method: 'HEAD',
+		body: undefined,
+		invoke: (client: EchoMethods, options?: EchoRequestOptions) =>
+			client.head('/resource', options)
+	},
+	{
+		method: 'OPTIONS',
+		body: undefined,
+		invoke: (client: EchoMethods, options?: EchoRequestOptions) =>
+			client.options('/resource', options)
 	},
 	{
 		method: 'DELETE',
@@ -109,9 +122,9 @@ describe.each(httpClients)('$name', ({ create }) => {
 				}
 			})
 			const expectedHeaders = {
-				...DEFAULT_HEADERS,
-				Authorization: 'Bearer request',
-				'X-Request-ID': 'request-123'
+				'content-type': 'application/json',
+				authorization: 'Bearer request',
+				'x-request-id': 'request-123'
 			}
 
 			expect(response.config.headers).toEqual(expectedHeaders)
@@ -173,14 +186,28 @@ describe.each(httpClients)('$name', ({ create }) => {
 
 			await client.get('/resource')
 
-			expectFetchCalledWith(
-				RESOURCE_URL,
-				{
+			expect(fetchMock).toHaveBeenNthCalledWith(
+				1,
+				'https://other.example.com/resource',
+				expect.objectContaining({
 					method: 'GET',
-					url: RESOURCE_URL,
-					headers: DEFAULT_HEADERS
-				},
-				2
+					headers: {
+						authorization: 'Bearer request',
+						'content-type': 'application/json',
+						'x-once': '1'
+					}
+				})
+			)
+
+			expect(fetchMock).toHaveBeenNthCalledWith(
+				2,
+				RESOURCE_URL,
+				expect.objectContaining({
+					method: 'GET',
+					headers: {
+						'content-type': 'application/json'
+					}
+				})
 			)
 		})
 	})
@@ -195,8 +222,7 @@ describe.each(httpClients)('$name', ({ create }) => {
 
 				expectFetchCalledWith(RESOURCE_URL, {
 					method,
-					url: RESOURCE_URL,
-					headers: DEFAULT_HEADERS,
+					headers: { 'content-type': 'application/json' },
 					...(body && { body: JSON.stringify(body) })
 				})
 			}
@@ -265,12 +291,12 @@ describe.each(httpClients)('$name', ({ create }) => {
 				headers: { 'content-type': 'application/json' },
 				config: {
 					baseURL: BASE_URL,
-					headers: DEFAULT_HEADERS,
+					headers: EXPECTED_HEADERS,
 					method: 'GET',
 					url: '/resource'
 				},
 				request: {
-					headers: DEFAULT_HEADERS,
+					headers: EXPECTED_HEADERS,
 					method: 'GET',
 					url: RESOURCE_URL
 				}
@@ -300,12 +326,12 @@ describe.each(httpClients)('$name', ({ create }) => {
 				message: 'Not Found',
 				config: {
 					baseURL: BASE_URL,
-					headers: DEFAULT_HEADERS,
+					headers: EXPECTED_HEADERS,
 					method: 'GET',
 					url: '/missing'
 				},
 				request: {
-					headers: DEFAULT_HEADERS,
+					headers: EXPECTED_HEADERS,
 					method: 'GET',
 					url: `${BASE_URL}/missing`
 				},
@@ -329,12 +355,12 @@ describe.each(httpClients)('$name', ({ create }) => {
 				message: 'Network Error',
 				config: {
 					baseURL: BASE_URL,
-					headers: DEFAULT_HEADERS,
+					headers: EXPECTED_HEADERS,
 					method: 'GET',
 					url: '/offline'
 				},
 				request: {
-					headers: DEFAULT_HEADERS,
+					headers: EXPECTED_HEADERS,
 					method: 'GET',
 					url: `${BASE_URL}/offline`
 				},

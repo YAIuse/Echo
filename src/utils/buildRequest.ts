@@ -1,33 +1,50 @@
 import type { EchoConfig, EchoRequest } from '../types.ts'
 
 import { buildUrl } from './buildUrl.ts'
-import { serializeBody } from './serializeBody.ts'
+import { normalizeHeaders } from './helpers.ts'
+import {
+	isFormData,
+	serializeBody,
+	type SerializedBody
+} from './serializeBody.ts'
 
-const hasGeneratedContentType = (body: unknown) =>
-	body instanceof FormData ||
-	body instanceof URLSearchParams ||
-	(body instanceof Blob && body.type !== '')
+type HeadersRecord = Record<string, string>
 
-const withoutContentType = (headers: Record<string, string>) =>
-	Object.fromEntries(
-		Object.entries(headers).filter(
-			([name]) => name.toLowerCase() !== 'content-type'
-		)
-	)
+const CONTENT_TYPE = 'content-type'
 
-export function buildRequest(config: EchoConfig): EchoRequest {
-	const { baseURL, url, params, body, headers, ...options } = config
+const buildHeaders = (
+	headers: HeadersRecord | undefined,
+	{ body, isJson }: SerializedBody
+) => {
+	if (isFormData(body)) {
+		if (!headers) return headers
+		const { [CONTENT_TYPE]: _removed, ...rest } = headers
+		return Object.keys(rest).length > 0 ? rest : undefined
+	}
 
-	const request: EchoRequest = {
+	if (isJson && headers?.[CONTENT_TYPE] === undefined) {
+		return { ...headers, [CONTENT_TYPE]: 'application/json' }
+	}
+
+	return headers
+}
+
+export function buildRequest({
+	baseURL,
+	url,
+	params,
+	headers,
+	body,
+	...options
+}: EchoConfig): EchoRequest {
+	const normalized = normalizeHeaders(headers)
+	const serialized = serializeBody(body, normalized?.[CONTENT_TYPE])
+	const finalHeaders = buildHeaders(normalized, serialized)
+
+	return {
 		...options,
 		url: buildUrl(baseURL, url, params),
-		...(headers && { headers: { ...headers } }),
-		...(body !== undefined && { body: serializeBody(body) })
+		...(finalHeaders && { headers: finalHeaders }),
+		...(serialized.body !== undefined && { body: serialized.body })
 	}
-
-	if (request.headers && hasGeneratedContentType(request.body)) {
-		request.headers = withoutContentType(request.headers)
-	}
-
-	return request
 }

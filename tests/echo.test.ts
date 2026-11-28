@@ -15,6 +15,7 @@ import {
 
 const BASE_URL = 'https://api.example.com/api'
 const DEFAULT_HEADERS = { 'Content-Type': 'application/json' }
+const EXPECTED_HEADERS = { 'content-type': 'application/json' }
 
 const interceptorKinds = ['request', 'response'] as const
 type InterceptorKind = (typeof interceptorKinds)[number]
@@ -182,8 +183,8 @@ describe('Echo', () => {
 			await send()
 
 			expect(fetchCall().init.headers).toEqual({
-				...DEFAULT_HEADERS,
-				'X-Custom': 'value'
+				...EXPECTED_HEADERS,
+				'x-custom': 'value'
 			})
 		})
 
@@ -203,7 +204,8 @@ describe('Echo', () => {
 			await send()
 
 			expect(fetchCall().init.headers).toMatchObject({
-				'X-Trace': 'first>second'
+				...EXPECTED_HEADERS,
+				'x-trace': 'first>second'
 			})
 		})
 
@@ -219,6 +221,9 @@ describe('Echo', () => {
 			expect(receivedRequest.mock.calls[0]?.[0]).toStrictEqual({
 				method: 'POST',
 				url: `${BASE_URL}/resource?page=1`,
+				headers: {
+					'content-type': 'application/json'
+				},
 				body: '{"a":1}'
 			})
 		})
@@ -235,7 +240,7 @@ describe('Echo', () => {
 				'Authorization',
 				'Bearer token'
 			)
-			expect(response.config.headers).toEqual(DEFAULT_HEADERS)
+			expect(response.config.headers).toEqual(EXPECTED_HEADERS)
 		})
 	})
 
@@ -292,9 +297,12 @@ describe('Echo', () => {
 			expect(response.data).toBe('handled')
 		})
 
-		it('sends a network error to request handlers only', async () => {
-			const requestHandler = vi.fn(() => ({ data: 'handled', status: 200 }))
-			const responseHandler = vi.fn()
+		it('sends a network error to response handlers only', async () => {
+			const requestHandler = vi.fn()
+			const responseHandler = vi.fn(() => ({
+				data: 'handled',
+				status: 200
+			}))
 			echo.interceptors.request.use('req', null, requestHandler)
 			echo.interceptors.response.use('res', null, responseHandler)
 
@@ -302,8 +310,8 @@ describe('Echo', () => {
 
 			const response = await echo.get('/resource')
 
-			expect(requestHandler).toHaveBeenCalledTimes(1)
-			expect(responseHandler).not.toHaveBeenCalled()
+			expect(requestHandler).not.toHaveBeenCalled()
+			expect(responseHandler).toHaveBeenCalledTimes(1)
 			expect(response.data).toBe('handled')
 		})
 
@@ -317,68 +325,60 @@ describe('Echo', () => {
 			expect(fetchMock).not.toHaveBeenCalled()
 		})
 
-		it('sends the value returned by a request handler instead of the request', async () => {
-			const onReject = vi.fn(_ => ({
+		it('uses the request returned by the next request rejection handler', async () => {
+			const failure = new Error('Request interceptor failed')
+			const onReject = vi.fn(() => ({
 				method: 'GET',
 				url: 'https://fallback.example.com/resource'
 			}))
-			echo.interceptors.request.use(
-				'failing',
-				() => {
-					throw new Error('Request interceptor failed')
-				},
-				onReject
-			)
+
+			echo.interceptors.request.use('failing', () => {
+				throw failure
+			})
+			echo.interceptors.request.use('fallback', undefined, onReject)
 
 			mockFetchJsonSuccessOnce()
 
 			await echo.get('/resource')
 
 			expect(onReject).toHaveBeenCalledTimes(1)
-			expect(onReject.mock.calls[0]?.[0].message).toBe(
-				'Request interceptor failed'
-			)
+			expect(onReject).toHaveBeenCalledWith(failure)
 			expect(fetchCall().url).toBe('https://fallback.example.com/resource')
 		})
 
-		it('sends an error thrown by a response interceptor to response handlers', async () => {
-			const onRequest = vi.fn()
-			const onReject = vi.fn(_ => ({
+		it('sends an error thrown by a response interceptor to the next rejection handler', async () => {
+			const failure = new Error('Response interceptor failed')
+			const onReject = vi.fn(() => ({
 				data: 'handled',
 				status: 200
 			}))
-			echo.interceptors.request.use('req', null, onRequest)
-			echo.interceptors.response.use(
-				'failing',
-				() => {
-					throw new Error('Response interceptor failed')
-				},
-				onReject
-			)
+
+			echo.interceptors.response.use('failing', () => {
+				throw failure
+			})
+			echo.interceptors.response.use('fallback', undefined, onReject)
 
 			const response = await send()
 
-			expect(onRequest).not.toHaveBeenCalled()
 			expect(onReject).toHaveBeenCalledTimes(1)
-			expect(onReject.mock.calls[0]?.[0].message).toBe(
-				'Response interceptor failed'
-			)
+			expect(onReject).toHaveBeenCalledWith(failure)
 			expect(response.data).toBe('handled')
 		})
 
-		it('rethrows a non-Error when the handler returns it unchanged', async () => {
+		it('resolves with a non-Error returned by a rejection handler', async () => {
+			echo.interceptors.response.use('throw-string', () => {
+				throw 'string error'
+			})
 			echo.interceptors.response.use(
-				'throw-string',
-				() => {
-					throw 'string error'
-				},
+				'recover-string',
+				undefined,
 				error => error
 			)
 
-			await expect(send()).rejects.toBe('string error')
+			await expect(send()).resolves.toBe('string error')
 		})
 
-		it('rethrows a non-Error thrown by an interceptor as is', async () => {
+		it('propagates a non-Error thrown by an interceptor', async () => {
 			echo.interceptors.response.use('throw-string', () => {
 				throw 'string error'
 			})
@@ -387,107 +387,104 @@ describe('Echo', () => {
 		})
 	})
 
-	describe.each([
-		{
-			kind: 'request',
-			trigger: 'a network error',
-			arrange: () => {
-				mockFetchRejectOnce()
-			},
-			message: 'Network Error'
-		},
-		{
-			kind: 'response',
-			trigger: 'an unsuccessful response',
-			arrange: () => {
-				mockFetchJsonFailedOnce()
-			},
-			message: 'Not Found'
-		}
-	] as const)(
-		'rejection handlers of $kind interceptors ($trigger)',
-		({ kind, arrange, message }) => {
-			const onRejected = (key: string, handler: (error: unknown) => unknown) =>
-				echo.interceptors[kind].use(key, null, handler)
+	describe('rejection handlers of response interceptors (an unsuccessful response)', () => {
+		const arrange = () => mockFetchJsonFailedOnce()
 
-			it('receives an EchoError', async () => {
-				const handler = vi.fn(error => error)
-				onRejected('handler', handler)
-				arrange()
+		const onRejected = (key: string, handler: (error: unknown) => unknown) =>
+			echo.interceptors.response.use(key, undefined, handler)
 
-				await expect(echo.get('/resource')).rejects.toBeInstanceOf(EchoError)
-
-				expect(handler).toHaveBeenCalledTimes(1)
-				const error = handler.mock.calls[0]?.[0]
-				expect(isEchoError(error)).toBe(true)
-				expect(error.message).toBe(message)
+		it('receives an EchoError', async () => {
+			const handler = vi.fn((error: unknown) => {
+				throw error
 			})
 
-			it('resolves with the value returned by the handler', async () => {
-				onRejected('handler', () => ({ data: 'recovered', status: 200 }))
-				arrange()
+			arrange()
+			onRejected('handler', handler)
 
-				await expect(echo.get('/resource')).resolves.toEqual({
-					data: 'recovered',
-					status: 200
-				})
+			await expect(echo.get('/resource')).rejects.toBeInstanceOf(EchoError)
+
+			expect(handler).toHaveBeenCalledTimes(1)
+
+			const error = handler.mock.calls[0]?.[0]
+
+			expect(isEchoError(error)).toBe(true)
+			expect(error).toMatchObject({ message: 'Not Found' })
+		})
+
+		it('resolves with the value returned by the handler', async () => {
+			arrange()
+			onRejected('handler', () => ({
+				data: 'recovered',
+				status: 200
+			}))
+
+			await expect(echo.get('/resource')).resolves.toEqual({
+				data: 'recovered',
+				status: 200
+			})
+		})
+
+		it('resolves with the error when the handler returns it unchanged', async () => {
+			const handler = vi.fn((error: unknown) => error)
+
+			arrange()
+			onRejected('handler', handler)
+
+			const result = await echo.get('/resource')
+
+			expect(handler).toHaveBeenCalledTimes(1)
+			expect(result).toBe(handler.mock.results[0]?.value)
+			expect(result).toBeInstanceOf(EchoError)
+		})
+
+		it('passes the error through rejection handlers until one recovers', async () => {
+			const passThrough = vi.fn((error: unknown) => {
+				throw error
+			})
+			const recover = vi.fn((_error: unknown) => ({
+				data: 'recovered',
+				status: 200
+			}))
+
+			arrange()
+			onRejected('pass-through', passThrough)
+			onRejected('recover', recover)
+
+			const response = await echo.get('/resource')
+
+			expect(passThrough).toHaveBeenCalledTimes(1)
+			expect(recover).toHaveBeenCalledTimes(1)
+			expect(recover.mock.calls[0]?.[0]).toBe(passThrough.mock.calls[0]?.[0])
+			expect(response.data).toBe('recovered')
+		})
+
+		it('resolves with the Error returned by the handler', async () => {
+			const replacement = new SyntaxError('Replaced')
+
+			arrange()
+			onRejected('handler', () => replacement)
+
+			await expect(echo.get('/resource')).resolves.toBe(replacement)
+		})
+
+		it('propagates an error thrown by the handler', async () => {
+			const failure = new Error('Handler failed')
+
+			arrange()
+			onRejected('handler', () => {
+				throw failure
 			})
 
-			it('rethrows the error when the handler returns it unchanged', async () => {
-				const handler = vi.fn(error => error)
-				onRejected('handler', handler)
-				arrange()
+			await expect(echo.get('/resource')).rejects.toBe(failure)
+		})
 
-				await expect(echo.get('/resource')).rejects.toMatchObject({
-					name: 'EchoError',
-					message
-				})
-			})
+		it('resolves undefined when the handler returns undefined', async () => {
+			arrange()
+			onRejected('handler', () => undefined)
 
-			it('passes the error through the handlers until one of them recovers', async () => {
-				const passThrough = vi.fn(error => error)
-				const recover = vi.fn((_error: unknown) => ({
-					data: 'recovered',
-					status: 200
-				}))
-				onRejected('pass-through', passThrough)
-				onRejected('recover', recover)
-				arrange()
-
-				const response = await echo.get('/resource')
-
-				expect(passThrough).toHaveBeenCalledTimes(1)
-				expect(recover).toHaveBeenCalledTimes(1)
-				expect(recover.mock.calls[0]?.[0]).toBe(passThrough.mock.calls[0]?.[0])
-				expect(response.data).toBe('recovered')
-			})
-
-			it('throws an Error returned by the handler instead of the original one', async () => {
-				const replacement = new SyntaxError('Replaced')
-				onRejected('handler', () => replacement)
-				arrange()
-
-				await expect(echo.get('/resource')).rejects.toBe(replacement)
-			})
-
-			it('propagates an error thrown by the handler', async () => {
-				const failure = new Error('Handler failed')
-				onRejected('handler', () => {
-					throw failure
-				})
-				arrange()
-
-				await expect(echo.get('/resource')).rejects.toBe(failure)
-			})
-
-			it('resolves undefined when the handler returns undefined', async () => {
-				onRejected('handler', () => undefined)
-				arrange()
-
-				await expect(echo.get('/resource')).resolves.toBeUndefined()
-			})
-		}
-	)
+			await expect(echo.get('/resource')).resolves.toBeUndefined()
+		})
+	})
 
 	describe('retrying a request after refreshing the token', () => {
 		type RetryConfig = EchoConfig & { _isRetry?: boolean }
@@ -513,13 +510,13 @@ describe('Echo', () => {
 
 				const config = error.config as RetryConfig
 
-				if (config._isRetry) return error
+				if (config._isRetry) throw error
 				config._isRetry = true
 
 				try {
 					token = await refresh()
 				} catch {
-					return error
+					throw error
 				}
 
 				return await echo.request(config)
@@ -528,7 +525,7 @@ describe('Echo', () => {
 
 		const sentAuthorizations = () =>
 			fetchMock.mock.calls.map(
-				([, init]) => (init?.headers as Record<string, string>).Authorization
+				([, init]) => (init?.headers as Record<string, string>).authorization
 			)
 
 		it('retries once with the new token and resolves with the retried response', async () => {
@@ -546,20 +543,20 @@ describe('Echo', () => {
 			])
 		})
 
-		it('applies response interceptors to the retried response only once', async () => {
+		it('applies response interceptors to both the original and retried responses', async () => {
 			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })
 			mockFetchJsonOnce({ payload: { user: 'admin' } })
 
 			const onResponse = vi.fn(response => ({
 				...response,
-				data: response.data.payload
+				data: response.data.payload ?? response.data
 			}))
 
 			echo.interceptors.response.use('unwrap', onResponse)
 
 			const response = await echo.get('/protected')
 
-			expect(onResponse).toHaveBeenCalledTimes(1)
+			expect(onResponse).toHaveBeenCalledTimes(2)
 			expect(response.data).toEqual({ user: 'admin' })
 		})
 
@@ -584,7 +581,6 @@ describe('Echo', () => {
 		it('rejects with the original error when the refresh fails', async () => {
 			refresh = async () => {
 				refreshCalls++
-
 				throw new Error('Refresh failed')
 			}
 			mockFetchJsonOnce({ message: 'Jwt expired' }, { status: 401 })

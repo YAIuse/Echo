@@ -1,7 +1,12 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
-import { EchoError, isEchoError } from '../src/error.ts'
-import type { EchoConfig, EchoRequest, EchoResponse } from '../src/types.ts'
+import { EchoError, getErrorCode, isEchoError } from '../src/error.ts'
+import {
+	type EchoConfig,
+	EchoErrorCode,
+	type EchoRequest,
+	type EchoResponse
+} from '../src/types.ts'
 
 const config: EchoConfig = {
 	method: 'GET',
@@ -60,6 +65,47 @@ describe('EchoError', () => {
 	it('has a stack trace', () => {
 		expect(createError().stack).toEqual(expect.stringContaining('Test error'))
 	})
+
+	it('serializes the error to JSON', () => {
+		const error = createError()
+
+		expect(error.toJSON()).toStrictEqual({
+			name: 'EchoError',
+			message: 'Test error',
+			code: undefined,
+			status: 200,
+			method: 'GET',
+			url: 'https://api.example.com/api'
+		})
+	})
+
+	it('serializes an error without a response', () => {
+		const error = new EchoError('Test error', config, request)
+
+		expect(error.toJSON()).toStrictEqual({
+			name: 'EchoError',
+			message: 'Test error',
+			code: undefined,
+			status: undefined,
+			method: 'GET',
+			url: 'https://api.example.com/api'
+		})
+	})
+
+	it('serializes the error code', () => {
+		const error = new EchoError('Test error', config, request, response, {
+			code: EchoErrorCode.NETWORK
+		})
+
+		expect(error.toJSON()).toStrictEqual({
+			name: 'EchoError',
+			message: 'Test error',
+			code: EchoErrorCode.NETWORK,
+			status: 200,
+			method: 'GET',
+			url: 'https://api.example.com/api'
+		})
+	})
 })
 
 describe('isEchoError', () => {
@@ -102,4 +148,48 @@ describe('isEchoError', () => {
 			expectTypeOf(error).toEqualTypeOf<EchoError>()
 		}
 	})
+})
+
+describe('getErrorCode', () => {
+	it.each([
+		{ name: 'undefined', signal: undefined },
+		{ name: 'null', signal: null },
+		{ name: 'a non-aborted signal', signal: new AbortController().signal }
+	])('returns NETWORK for $name', ({ signal }) => {
+		expect(getErrorCode(signal)).toBe(EchoErrorCode.NETWORK)
+	})
+
+	it('returns TIMEOUT for an aborted signal with TimeoutError reason', () => {
+		const signal = AbortSignal.abort(
+			new DOMException('The operation timed out', 'TimeoutError')
+		)
+
+		expect(getErrorCode(signal)).toBe(EchoErrorCode.TIMEOUT)
+	})
+
+	it.each([
+		{
+			name: 'an Error',
+			reason: new Error('Aborted')
+		},
+		{
+			name: 'an AbortError',
+			reason: new DOMException('Aborted', 'AbortError')
+		},
+		{
+			name: 'a string',
+			reason: 'Aborted'
+		},
+		{
+			name: 'undefined',
+			reason: undefined
+		}
+	])(
+		'returns CANCELED for an aborted signal with $name reason',
+		({ reason }) => {
+			const signal = AbortSignal.abort(reason)
+
+			expect(getErrorCode(signal)).toBe(EchoErrorCode.CANCELED)
+		}
+	)
 })
