@@ -1,9 +1,9 @@
-import { Echo } from './echo'
+import { Echo } from './echo.ts'
 
-export * from './client'
-export * from './echo'
-export * from './error'
-export * from './types'
+export * from './client.ts'
+export * from './echo.ts'
+export * from './error.ts'
+export * from './types.ts'
 
 const echo = new Echo()
 export default echo

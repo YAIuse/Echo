@@ -1,18 +1,25 @@
-import type { EchoConfig, EchoRequest, EchoResponse } from './types'
+import type { EchoConfig, EchoRequest, EchoResponse } from './types.ts'
 
-export function isEchoError(error: any): error is EchoError {
-	return error instanceof EchoError || error?.name === 'EchoError'
+export function isEchoError(error: unknown): error is EchoError {
+	return (
+		error instanceof EchoError ||
+		(typeof error === 'object' &&
+			error !== null &&
+			'name' in error &&
+			error.name === 'EchoError')
+	)
 }
 
 export class EchoError extends Error {
+	override name = 'EchoError'
+
 	constructor(
-		public message: string,
-		public config: EchoConfig,
-		public request: EchoRequest,
-		public response?: EchoResponse
+		readonly message: string,
+		readonly config: EchoConfig,
+		readonly request: EchoRequest,
+		readonly response?: EchoResponse,
+		options?: ErrorOptions
 	) {
-		super(message)
-		this.name = 'EchoError'
-		Object.setPrototypeOf(this, new.target.prototype)
+		super(message, options)
 	}
 }

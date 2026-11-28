@@ -1,13 +1,14 @@
-import { EchoError, isEchoError } from './error'
-import { EchoFetch } from './fetch'
+import { EchoError, isEchoError } from './error.ts'
+import { EchoFetch } from './fetch.ts'
 import type {
 	EchoConfig,
 	EchoCreateConfig,
 	EchoRequestOptions,
 	EchoResponse
-} from './types'
-import { deepMerge } from './utils/deepMerge'
-import { errorMessage } from './utils/errorMessage'
+} from './types.ts'
+import { buildRequest } from './utils/buildRequest.ts'
+import { deepMerge } from './utils/deepMerge.ts'
+import { getErrorMessage } from './utils/getErrorMessage.ts'
 
 export class EchoMethods {
 	constructor(
@@ -40,11 +41,13 @@ export class EchoClient extends EchoFetch implements EchoMethods {
 
 	request = async <T>(configure: EchoConfig): Promise<EchoResponse<T>> => {
 		const config = deepMerge(this.createConfig, configure)
-		const request = this.configurator(config)
+		const request = buildRequest(config)
 
-		return await this.fetch<T>(config, request).catch(err => {
-			if (isEchoError(err)) throw err
-			throw new EchoError(errorMessage(err), config, request)
+		return await this.send<T>(config, request).catch(error => {
+			if (isEchoError(error)) throw error
+			throw new EchoError(getErrorMessage(error), config, request, undefined, {
+				cause: error
+			})
 		})
 	}
 

@@ -1,61 +1,52 @@
-import type { EchoSearchParams } from '../types'
+import type { EchoSearchParams } from '../types.ts'
 
-function buildPath(baseURL: string | undefined, url: string): string {
-	if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(url)) return url
+const ABSOLUTE_URL = /^([a-z][a-z\d+\-.]*:)?\/\//i
 
-	if (!baseURL) return url
-
-	const hasTrailingSlash = baseURL.endsWith('/')
-	const hasLeadingSlash = url.startsWith('/')
-
-	let result: string
-
-	if (hasTrailingSlash && hasLeadingSlash) {
-		result = baseURL + url.slice(1)
-	} else if (!hasTrailingSlash && !hasLeadingSlash) {
-		result = `${baseURL}/${url}`
-	} else {
-		result = baseURL + url
-	}
-
-	if (result.length > 1 && result.endsWith('/')) {
-		result = result.slice(0, -1)
-	}
-
-	return result
+function splitAtFirst(str: string, separator: string): [string, string] {
+	const index = str.indexOf(separator)
+	return index === -1 ? [str, ''] : [str.slice(0, index), str.slice(index)]
 }
 
-function buildParams(url: string, params?: EchoSearchParams): string {
-	if (!params || Object.keys(params).length === 0) return url
+function splitUrl(url: string) {
+	const [beforeHash, hash] = splitAtFirst(url, '#')
+	const [path, query] = splitAtFirst(beforeHash, '?')
 
-	const [path, existingQuery] = url.split('?')
-	const mergedParams = new URLSearchParams(existingQuery || '')
+	return { path, query, hash }
+}
 
-	for (const key in params) {
-		if (!Object.prototype.hasOwnProperty.call(params, key)) continue
+function joinBaseUrl(baseURL: string | undefined, url: string) {
+	if (!baseURL || ABSOLUTE_URL.test(url)) return url
 
-		const value = params[key]
+	return `${baseURL.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`
+}
 
-		if (Array.isArray(value)) {
-			value.forEach(item => {
-				if (item !== undefined && item !== null && item !== '') {
-					mergedParams.append(key, String(item))
-				}
-			})
-		} else if (value !== undefined && value !== null && value !== '') {
-			mergedParams.append(key, String(value))
+function trimTrailingSlash(url: string) {
+	const { path, query, hash } = splitUrl(url)
+
+	return `${path.replace(/(.)\/+$/, '$1')}${query}${hash}`
+}
+
+function appendSearchParams(url: string, params?: EchoSearchParams) {
+	if (!params) return url
+
+	const { path, query, hash } = splitUrl(url)
+	const added = new URLSearchParams()
+
+	for (const [key, value] of Object.entries(params)) {
+		for (const item of Array.isArray(value) ? value : [value]) {
+			if (item != null && item !== '') added.append(key, String(item))
 		}
 	}
 
-	const queryString = mergedParams.toString().replace(/\+/g, '%20')
-	return queryString ? `${path}?${queryString}` : `${path}`
+	const search = [query.slice(1), added.toString().replace(/\+/g, '%20')]
+		.filter(Boolean)
+		.join('&')
+
+	return `${path}${search ? `?${search}` : ''}${hash}`
 }
 
-export function buildUrl(
+export const buildUrl = (
 	baseURL: string | undefined,
 	url: string,
 	params?: EchoSearchParams
-): string {
-	const finalUrl = buildPath(baseURL, url)
-	return buildParams(finalUrl, params)
-}
+) => appendSearchParams(trimTrailingSlash(joinBaseUrl(baseURL, url)), params)

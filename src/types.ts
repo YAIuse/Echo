@@ -22,11 +22,11 @@ export const EchoResponseType = {
 } as const
 export type EchoResponseType = ValueOf<typeof EchoResponseType>
 
-export const EchoInterceptors = {
+export const EchoInterceptorsType = {
 	REQUEST: 'request',
 	RESPONSE: 'response'
 } as const
-export type EchoInterceptors = ValueOf<typeof EchoInterceptors>
+export type EchoInterceptorsType = ValueOf<typeof EchoInterceptorsType>
 
 // ----Const
 
@@ -44,14 +44,14 @@ export type EchoConfig = Omit<RequestInit, 'method' | 'headers' | 'body'> & {
 	headers?: Record<string, string>
 	responseType?: EchoResponseType
 	body?: any
-	duplex?: 'half' | 'full'
 }
-export type EchoCreateConfig = Omit<EchoConfig, 'url' | 'method' | 'body'>
 
 // ----Request
 
 export type EchoRequest = Omit<EchoConfig, 'baseURL' | 'params'>
-export type EchoRequestOptions = EchoCreateConfig
+
+export type EchoRequestOptions = Omit<EchoConfig, 'url' | 'method' | 'body'>
+export type EchoCreateConfig = EchoRequestOptions
 
 // ----Response
 
@@ -68,7 +68,7 @@ export type EchoResponse<T = any> = {
 
 type Interceptor<T> = {
 	onFulfilled?: null | ((value: T) => T | Promise<T>)
-	onRejected?: null | ((error: any) => any)
+	onRejected?: null | ((error: unknown) => any)
 }
 
 type InterceptorMap<T> = Map<string, Interceptor<T>>

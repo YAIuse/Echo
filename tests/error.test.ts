@@ -1,74 +1,105 @@
-import {
-	type EchoConfig,
-	EchoError,
-	type EchoRequest,
-	type EchoResponse,
-	isEchoError
-} from '../src'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 
-const mockConfig: EchoConfig = {
+import { EchoError, isEchoError } from '../src/error.ts'
+import type { EchoConfig, EchoRequest, EchoResponse } from '../src/types.ts'
+
+const config: EchoConfig = {
 	method: 'GET',
 	url: 'https://api.example.com/api'
 }
-const mockRequest: EchoRequest = {
+const request: EchoRequest = {
 	method: 'GET',
 	url: 'https://api.example.com/api'
 }
-const mockResponse: EchoResponse = {
+const response: EchoResponse = {
 	status: 200,
 	data: { success: true },
 	statusText: 'OK',
-	headers: { 'Content-Type': 'application/json' },
-	config: mockConfig,
-	request: mockRequest
+	headers: { 'content-type': 'application/json' },
+	config,
+	request
 }
 
+const createError = () => new EchoError('Test error', config, request, response)
+
 describe('EchoError', () => {
-	it('Must create an instance of EchoError with the correct properties', () => {
-		const error = new EchoError(
-			'Test error',
-			mockConfig,
-			mockRequest,
-			mockResponse
-		)
+	it('stores the message, config, request and response', () => {
+		const error = createError()
 
-		expect(error).toBeInstanceOf(EchoError)
-
-		expect(error.name).toBe('EchoError')
 		expect(error.message).toBe('Test error')
-		expect(error.config).toEqual(mockConfig)
-		expect(error.request).toEqual(mockRequest)
-		expect(error.response).toEqual(mockResponse)
+		expect(error.config).toBe(config)
+		expect(error.request).toBe(request)
+		expect(error.response).toBe(response)
+	})
+
+	it('does not require a response', () => {
+		const error = new EchoError('Test error', config, request)
+
+		expect(error.response).toBeUndefined()
+	})
+
+	it('supports the error cause', () => {
+		const cause = new TypeError('fetch failed')
+
+		const error = new EchoError('Test error', config, request, undefined, {
+			cause
+		})
+
+		expect(error.cause).toBe(cause)
+	})
+
+	it('is an Error named "EchoError"', () => {
+		const error = createError()
+
+		expect(error).toBeInstanceOf(Error)
+		expect(error).toBeInstanceOf(EchoError)
+		expect(error.name).toBe('EchoError')
+		expect(String(error)).toBe('EchoError: Test error')
+	})
+
+	it('has a stack trace', () => {
+		expect(createError().stack).toEqual(expect.stringContaining('Test error'))
 	})
 })
 
 describe('isEchoError', () => {
-	it('Return true for an instance of EchoError', () => {
-		const error = new EchoError(
-			'Test error',
-			mockConfig,
-			mockRequest,
-			mockResponse
-		)
+	class CustomError extends EchoError {}
 
+	it.each([
+		{ name: 'an EchoError', error: createError() },
+		{
+			name: 'a subclass of EchoError',
+			error: new CustomError('Test error', config, request)
+		},
+		{
+			name: 'an object named "EchoError"',
+			error: { name: 'EchoError', message: 'Test error' }
+		}
+	])('returns true for $name', ({ error }) => {
 		expect(isEchoError(error)).toBe(true)
 	})
 
-	it('Return true for an object named EchoError', () => {
-		const error = { name: 'EchoError', message: 'Test error' }
-
-		expect(isEchoError(error)).toBe(true)
-	})
-
-	it('Return false for an object with a different name', () => {
-		const error = { name: 'SomeOtherError', message: 'Test error' }
-
+	it.each([
+		{ name: 'null', error: null },
+		{ name: 'undefined', error: undefined },
+		{ name: 'a number', error: 123 },
+		{ name: 'a boolean', error: true },
+		{ name: 'a string', error: 'EchoError' },
+		{ name: 'an Error', error: new Error('Test error') },
+		{ name: 'an object without a name', error: { message: 'Test error' } },
+		{
+			name: 'an object with a different name',
+			error: { name: 'SomeOtherError', message: 'Test error' }
+		}
+	])('returns false for $name', ({ error }) => {
 		expect(isEchoError(error)).toBe(false)
 	})
 
-	it('Return false for an error that is not an object', () => {
-		const error = 'Test error'
+	it('narrows the type to EchoError', () => {
+		const error: unknown = createError()
 
-		expect(isEchoError(error)).toBe(false)
+		if (isEchoError(error)) {
+			expectTypeOf(error).toEqualTypeOf<EchoError>()
+		}
 	})
 })
