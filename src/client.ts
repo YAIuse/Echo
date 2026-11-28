@@ -1,4 +1,3 @@
-import { EchoError, isEchoError } from './error.ts'
 import { EchoFetch } from './fetch.ts'
 import type {
 	EchoConfig,
@@ -7,8 +6,7 @@ import type {
 	EchoResponse
 } from './types.ts'
 import { buildRequest } from './utils/buildRequest.ts'
-import { deepMerge } from './utils/deepMerge.ts'
-import { getErrorMessage } from './utils/getErrorMessage.ts'
+import { mergeConfig } from './utils/mergeConfig.ts'
 
 export class EchoMethods {
 	constructor(
@@ -16,23 +14,33 @@ export class EchoMethods {
 	) {}
 
 	get = <T>(url: string, options: EchoRequestOptions = {}) => {
-		return this.request<T>({ method: 'GET', url, ...options })
+		return this.request<T>({ ...options, method: 'GET', url })
 	}
-	post = <T>(url: string, body?: any, options: EchoRequestOptions = {}) => {
-		return this.request<T>({ method: 'POST', url, body, ...options })
+	head = <T>(url: string, options: EchoRequestOptions = {}) => {
+		return this.request<T>({ ...options, method: 'HEAD', url })
 	}
-	put = <T>(url: string, body?: any, options: EchoRequestOptions = {}) => {
-		return this.request<T>({ method: 'PUT', url, body, ...options })
-	}
-	patch = <T>(url: string, body?: any, options: EchoRequestOptions = {}) => {
-		return this.request<T>({ method: 'PATCH', url, body, ...options })
+	options = <T>(url: string, options: EchoRequestOptions = {}) => {
+		return this.request<T>({ ...options, method: 'OPTIONS', url })
 	}
 	delete = <T>(url: string, options: EchoRequestOptions = {}) => {
-		return this.request<T>({ method: 'DELETE', url, ...options })
+		return this.request<T>({ ...options, method: 'DELETE', url })
+	}
+	post = <T>(url: string, body?: unknown, options: EchoRequestOptions = {}) => {
+		return this.request<T>({ ...options, method: 'POST', url, body })
+	}
+	put = <T>(url: string, body?: unknown, options: EchoRequestOptions = {}) => {
+		return this.request<T>({ ...options, method: 'PUT', url, body })
+	}
+	patch = <T>(
+		url: string,
+		body?: unknown,
+		options: EchoRequestOptions = {}
+	) => {
+		return this.request<T>({ ...options, method: 'PATCH', url, body })
 	}
 }
 
-export type EchoClientInstance = Omit<EchoClient, 'createConfig'>
+export type EchoClientInstance = EchoMethods
 
 export class EchoClient extends EchoFetch implements EchoMethods {
 	constructor(protected readonly createConfig: EchoCreateConfig = {}) {
@@ -40,22 +48,17 @@ export class EchoClient extends EchoFetch implements EchoMethods {
 	}
 
 	request = async <T>(configure: EchoConfig): Promise<EchoResponse<T>> => {
-		const config = deepMerge(this.createConfig, configure)
-		const request = buildRequest(config)
-
-		return await this.send<T>(config, request).catch(error => {
-			if (isEchoError(error)) throw error
-			throw new EchoError(getErrorMessage(error), config, request, undefined, {
-				cause: error
-			})
-		})
+		const config = mergeConfig(this.createConfig, configure)
+		return await this.send<T>(config, buildRequest(config))
 	}
 
 	private methods = new EchoMethods(this.request)
 
 	get = this.methods.get
+	head = this.methods.head
+	options = this.methods.options
+	delete = this.methods.delete
 	post = this.methods.post
 	put = this.methods.put
 	patch = this.methods.patch
-	delete = this.methods.delete
 }

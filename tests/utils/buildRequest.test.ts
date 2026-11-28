@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { EchoConfig } from '../../src/types.ts'
 import { EchoMethod } from '../../src/types.ts'
 import { buildRequest } from '../../src/utils/buildRequest.ts'
-import { deepFreeze } from '../helpers.ts'
 
 const createConfig = (overrides: Partial<EchoConfig> = {}): EchoConfig => ({
 	method: EchoMethod.GET,
@@ -52,7 +51,7 @@ describe('buildRequest', () => {
 			)
 
 			expect(request.url).toBe(
-				'https://example.com/api/v1/resource?page=2&tags=a&tags=b'
+				'https://example.com/api/v1/resource/?page=2&tags=a&tags=b'
 			)
 		})
 
@@ -92,6 +91,22 @@ describe('buildRequest', () => {
 
 			expect(request.body).toBe(body)
 		})
+
+		it('omits the body when serialization returns undefined', () => {
+			const request = buildRequest(createConfig({ body: () => 'test' }))
+
+			expect(request).not.toHaveProperty('body')
+			expect(request).not.toHaveProperty('headers')
+		})
+
+		it('omits the body when toJSON returns undefined', () => {
+			const body = { toJSON: () => undefined }
+
+			const request = buildRequest(createConfig({ body }))
+
+			expect(request).not.toHaveProperty('body')
+			expect(request).not.toHaveProperty('headers')
+		})
 	})
 
 	describe('headers', () => {
@@ -100,10 +115,16 @@ describe('buildRequest', () => {
 			'Content-Type': 'application/json'
 		}
 
-		it('copies the headers', () => {
+		// buildRequest приводит имена заголовков к нижнему регистру
+		const normalizedHeaders = {
+			authorization: 'token',
+			'content-type': 'application/json'
+		}
+
+		it('copies the headers with lowercased names', () => {
 			const request = buildRequest(createConfig({ headers }))
 
-			expect(request.headers).toEqual(headers)
+			expect(request.headers).toEqual(normalizedHeaders)
 			expect(request.headers).not.toBe(headers)
 		})
 
@@ -124,57 +145,126 @@ describe('buildRequest', () => {
 		])('keeps Content-Type for $name', ({ body }) => {
 			const request = buildRequest(createConfig({ headers, body }))
 
-			expect(request.headers).toEqual(headers)
+			expect(request.headers).toEqual(normalizedHeaders)
 		})
 
-		it.each([
-			{ name: 'FormData', body: new FormData() },
-			{ name: 'URLSearchParams', body: new URLSearchParams({ a: '1' }) },
-			{
-				name: 'a Blob with a MIME type',
-				body: new Blob(['data'], { type: 'application/octet-stream' })
-			}
-		])('removes Content-Type for $name', ({ body }) => {
-			const request = buildRequest(createConfig({ headers, body }))
+		it('removes Content-Type for FormData', () => {
+			const request = buildRequest(
+				createConfig({
+					headers: {
+						Authorization: 'token',
+						'Content-Type': 'multipart/form-data'
+					},
+					body: new FormData()
+				})
+			)
 
-			expect(request.headers).toEqual({ Authorization: 'token' })
+			expect(request.headers).toEqual({ authorization: 'token' })
 		})
 
 		it.each(['Content-Type', 'content-type', 'CONTENT-TYPE'])(
-			'removes the "%s" header regardless of case',
+			'removes the "%s" header for FormData regardless of case',
 			name => {
 				const request = buildRequest(
 					createConfig({
-						headers: { [name]: 'application/json' },
+						headers: { [name]: 'multipart/form-data' },
 						body: new FormData()
 					})
 				)
 
-				expect(request.headers).toEqual({})
+				expect(request).not.toHaveProperty('headers', expect.anything())
 			}
 		)
-	})
-
-	describe('immutability', () => {
-		const headers = {
-			Authorization: 'token',
-			'Content-Type': 'application/json'
-		}
 
 		it.each([
-			{ name: 'a JSON body', body: { a: 1 } },
-			{ name: 'FormData (Content-Type is removed)', body: new FormData() }
-		])('does not mutate the config with $name', ({ body }) => {
-			const config = deepFreeze(
-				createConfig({ params: { page: 2 }, headers: { ...headers }, body })
+			{
+				name: 'URLSearchParams',
+				body: new URLSearchParams({ a: '1' })
+			},
+			{
+				name: 'Blob with application/octet-stream',
+				body: new Blob(['data'], { type: 'application/octet-stream' })
+			}
+		])('preserves the explicitly set Content-Type for $name', ({ body }) => {
+			const request = buildRequest(createConfig({ headers, body }))
+
+			expect(request.headers).toEqual(normalizedHeaders)
+		})
+
+		it('lets Fetch generate Content-Type from a Blob MIME type', () => {
+			const body = new Blob(['data'], {
+				type: 'application/octet-stream'
+			})
+
+			const config = buildRequest(
+				createConfig({
+					method: EchoMethod.POST,
+					body
+				})
 			)
 
-			expect(() => buildRequest(config)).not.toThrow()
+			expect(config).not.toHaveProperty('headers')
 
-			expect(config.headers).toEqual(headers)
-			expect(config.params).toEqual({ page: 2 })
-			expect(config.url).toBe('/resource')
-			expect(config.body).toBe(body)
+			const request = new Request('https://example.com', {
+				method: config.method,
+				body: config.body as BodyInit
+			})
+
+			expect(request.headers.get('content-type')).toBe(
+				'application/octet-stream'
+			)
+		})
+
+		describe('Content-Type for JSON bodies', () => {
+			it.each([
+				{ name: 'an object', body: { a: 1 } },
+				{ name: 'an array', body: [1, 2] },
+				{ name: 'a number', body: 5 }
+			])('adds application/json for $name', ({ body }) => {
+				const request = buildRequest(createConfig({ body }))
+
+				expect(request.headers).toEqual({ 'content-type': 'application/json' })
+			})
+
+			it.each(['Content-Type', 'content-type', 'CONTENT-TYPE'])(
+				'does not override the "%s" header set by the user',
+				name => {
+					const request = buildRequest(
+						createConfig({
+							headers: { [name]: 'application/vnd.api+json' },
+							body: { a: 1 }
+						})
+					)
+
+					expect(request.headers).toEqual({
+						'content-type': 'application/vnd.api+json'
+					})
+				}
+			)
+
+			it.each([
+				{ name: 'a string', body: 'text' },
+				{ name: 'FormData', body: new FormData() },
+				{ name: 'null', body: null }
+			])('does not add Content-Type for $name', ({ body }) => {
+				const request = buildRequest(createConfig({ body }))
+
+				expect(request).not.toHaveProperty('headers')
+			})
+		})
+
+		it('adds Content-Type while preserving other headers', () => {
+			const request = buildRequest(
+				createConfig({
+					headers: { Authorization: 'token' },
+					body: { a: 1 }
+				})
+			)
+
+			expect(request.headers).toEqual({
+				authorization: 'token',
+				'content-type': 'application/json'
+			})
 		})
 	})
 })

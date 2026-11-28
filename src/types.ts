@@ -2,12 +2,22 @@ type ValueOf<T> = T[keyof T]
 
 // ----Enum
 
+export const EchoErrorCode = {
+	NETWORK: 'ERR_NETWORK',
+	CANCELED: 'ERR_CANCELED',
+	TIMEOUT: 'ERR_TIMEOUT',
+	BAD_RESPONSE: 'ERR_BAD_RESPONSE'
+} as const
+export type EchoErrorCode = ValueOf<typeof EchoErrorCode>
+
 export const EchoMethod = {
 	GET: 'GET',
 	POST: 'POST',
 	PUT: 'PUT',
 	PATCH: 'PATCH',
-	DELETE: 'DELETE'
+	DELETE: 'DELETE',
+	HEAD: 'HEAD',
+	OPTIONS: 'OPTIONS'
 } as const
 export type EchoMethod = ValueOf<typeof EchoMethod>
 
@@ -28,11 +38,9 @@ export const EchoInterceptorsType = {
 } as const
 export type EchoInterceptorsType = ValueOf<typeof EchoInterceptorsType>
 
-// ----Const
+// ----Common
 
-type PrimitiveParam = string | number | boolean | null | undefined
-
-export type EchoSearchParams = Record<string, PrimitiveParam | PrimitiveParam[]>
+export type EchoSearchParams = URLSearchParams | Record<string, any>
 
 // ----Config
 
@@ -43,6 +51,8 @@ export type EchoConfig = Omit<RequestInit, 'method' | 'headers' | 'body'> & {
 	params?: EchoSearchParams
 	headers?: Record<string, string>
 	responseType?: EchoResponseType
+	timeout?: number
+	validateStatus?: (status: number) => boolean
 	body?: any
 }
 
@@ -64,14 +74,18 @@ export type EchoResponse<T = any> = {
 	request: EchoRequest
 }
 
+// ---Error
+
+export type EchoErrorOptions = ErrorOptions & { code?: EchoErrorCode }
+
 // ----Interceptors
 
-type Interceptor<T> = {
+export type EchoInterceptor<T> = {
 	onFulfilled?: null | ((value: T) => T | Promise<T>)
 	onRejected?: null | ((error: unknown) => any)
 }
 
-type InterceptorMap<T> = Map<string, Interceptor<T>>
+type InterceptorMap<T> = Map<string, EchoInterceptor<T>>
 
-export type EchoRequestInterceptors = InterceptorMap<EchoConfig>
+export type EchoRequestInterceptors = InterceptorMap<EchoRequest>
 export type EchoResponseInterceptors = InterceptorMap<EchoResponse>

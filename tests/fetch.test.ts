@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { EchoError } from '../src/error.ts'
 import { EchoFetch } from '../src/fetch.ts'
 import type { EchoConfig, EchoRequest, EchoResponse } from '../src/types.ts'
-import { EchoMethod } from '../src/types.ts'
+import { EchoErrorCode, EchoMethod } from '../src/types.ts'
 
 import {
 	expectFetchCalledWith,
@@ -14,14 +14,21 @@ import {
 } from './mock.ts'
 
 class TestFetch extends EchoFetch {
-	run = <T = unknown>(config: EchoConfig, request: EchoRequest) =>
-		this.send<T>(config, request).then(res => {
-			expectFetchCalledWith(request.url, request)
-			return res
-		})
+	run = async <T = unknown>(
+		config: EchoConfig,
+		request: EchoRequest,
+		isExpectCalled: boolean = true
+	) => {
+		const { url, timeout, responseType, validateStatus, ...init } = request
+
+		const response = await this.send<T>(config, request)
+		if (isExpectCalled) expectFetchCalledWith(url, init)
+		return response
+	}
 }
 
 const config: EchoConfig = { method: EchoMethod.GET, url: '/resource' }
+
 const request: EchoRequest = {
 	method: EchoMethod.GET,
 	url: 'https://api.example.com/resource'
@@ -35,6 +42,78 @@ describe('EchoFetch', () => {
 			mockFetchOnce('ok')
 
 			await echoFetch.run(config, request)
+		})
+
+		it('uses the provided signal when timeout is not set', async () => {
+			const controller = new AbortController()
+			mockFetchOnce('ok')
+
+			await echoFetch.run(config, {
+				...request,
+				signal: controller.signal
+			})
+
+			expect(fetchMock).toHaveBeenCalledWith(
+				request.url,
+				expect.objectContaining({ signal: controller.signal })
+			)
+		})
+
+		it('creates a timeout signal when timeout is set', async () => {
+			mockFetchOnce('ok')
+
+			await echoFetch.run(config, {
+				...request,
+				timeout: 1000
+			})
+
+			const signal = fetchMock.mock.calls.at(-1)?.[1]?.signal
+
+			expect(signal).toBeInstanceOf(AbortSignal)
+			expect(signal).not.toBeUndefined()
+		})
+
+		it('combines the provided signal with the timeout signal', async () => {
+			const controller = new AbortController()
+			mockFetchOnce('ok')
+
+			await echoFetch.run(
+				config,
+				{
+					...request,
+					signal: controller.signal,
+					timeout: 1000
+				},
+				false
+			)
+
+			const signal = fetchMock.mock.calls.at(-1)?.[1]?.signal
+
+			expect(signal).not.toBe(controller.signal)
+
+			controller.abort()
+
+			expect(signal?.aborted).toBe(true)
+		})
+
+		it('sets duplex to half when the body is a ReadableStream', async () => {
+			const body = new ReadableStream<Uint8Array>()
+
+			mockFetchOnce('ok')
+
+			await echoFetch.run(config, {
+				...request,
+				method: 'POST',
+				body
+			})
+
+			expect(fetchMock).toHaveBeenCalledWith(
+				request.url,
+				expect.objectContaining({
+					body,
+					duplex: 'half'
+				})
+			)
 		})
 	})
 
@@ -52,6 +131,7 @@ describe('EchoFetch', () => {
 				config,
 				request
 			} satisfies EchoResponse)
+
 			expect(response.config).toBe(config)
 			expect(response.request).toBe(request)
 		})
@@ -109,6 +189,18 @@ describe('EchoFetch', () => {
 
 			expect(response.data).toBeNull()
 		})
+
+		it('uses the custom validateStatus function', async () => {
+			mockFetchJsonOnce({ message: 'Not found' }, { status: 404 })
+
+			const response = await echoFetch.run(config, {
+				...request,
+				validateStatus: status => status === 404
+			})
+
+			expect(response.status).toBe(404)
+			expect(response.data).toEqual({ message: 'Not found' })
+		})
 	})
 
 	describe('error response', () => {
@@ -117,7 +209,9 @@ describe('EchoFetch', () => {
 			async status => {
 				mockFetchJsonOnce({ message: 'Failed' }, { status })
 
-				const reject = await echoFetch.run(config, request).catch(e => e)
+				const reject = await echoFetch
+					.run(config, request)
+					.catch(error => error)
 
 				expect(reject).toBeInstanceOf(EchoError)
 				expect(reject).toMatchObject({
@@ -133,7 +227,7 @@ describe('EchoFetch', () => {
 				{ status: 404, statusText: 'Not Found' }
 			)
 
-			const reject = await echoFetch.run(config, request).catch(e => e)
+			const reject = await echoFetch.run(config, request).catch(error => error)
 
 			expect(reject).toBeInstanceOf(EchoError)
 			expect(reject).toMatchObject({
@@ -149,6 +243,51 @@ describe('EchoFetch', () => {
 					request
 				}
 			})
+		})
+
+		it('throws an EchoError when the request signal is aborted', async () => {
+			const controller = new AbortController()
+			mockFetchJsonOnce({ id: 1 })
+
+			controller.abort()
+
+			const reject = await echoFetch
+				.run(config, {
+					...request,
+					signal: controller.signal
+				})
+				.catch(error => error)
+
+			expect(reject).toBeInstanceOf(EchoError)
+			expect(reject).toMatchObject({
+				response: {
+					data: { id: 1 },
+					status: 200
+				}
+			})
+		})
+
+		it('throws an EchoError when a successful response cannot be parsed', async () => {
+			vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+			mockFetchOnce('<html></html>', { status: 200 })
+
+			const reject = await echoFetch
+				.run(config, {
+					...request,
+					responseType: 'json'
+				})
+				.catch(error => error)
+
+			expect(reject).toBeInstanceOf(EchoError)
+			expect(reject).toMatchObject({
+				code: EchoErrorCode.BAD_RESPONSE,
+				response: {
+					status: 200,
+					data: undefined
+				}
+			})
+			expect(reject.cause).toBeInstanceOf(SyntaxError)
 		})
 
 		describe('message', () => {
@@ -219,7 +358,9 @@ describe('EchoFetch', () => {
 			])('uses $name', async ({ respond, expected }) => {
 				respond()
 
-				const reject = await echoFetch.run(config, request).catch(e => e)
+				const reject = await echoFetch
+					.run(config, request)
+					.catch(error => error)
 
 				expect(reject).toBeInstanceOf(EchoError)
 				expect(reject.message).toBe(expected)
@@ -233,7 +374,7 @@ describe('EchoFetch', () => {
 						...request,
 						responseType: 'original'
 					})
-					.catch(e => e)
+					.catch(error => error)
 
 				expect(reject).toBeInstanceOf(EchoError)
 				expect(reject.message).toBe('Not Found')
@@ -241,6 +382,7 @@ describe('EchoFetch', () => {
 
 			it('uses statusText when the body cannot be parsed as responseType', async () => {
 				vi.spyOn(console, 'warn').mockImplementation(() => {})
+
 				mockFetchOnce('<html></html>', {
 					status: 502,
 					statusText: 'Bad Gateway'
@@ -248,26 +390,37 @@ describe('EchoFetch', () => {
 
 				const reject = await echoFetch
 					.run(config, { ...request, responseType: 'json' })
-					.catch(e => e)
+					.catch(error => error)
 
 				expect(reject).toBeInstanceOf(EchoError)
 				expect(reject).toMatchObject({
 					message: 'Bad Gateway',
-					response: { data: null }
+					code: EchoErrorCode.BAD_RESPONSE
 				})
 			})
 		})
-	})
 
-	describe('network error', () => {
-		it('rethrows the error of fetch as is', async () => {
+		it('network error', async () => {
 			const networkError = new TypeError('fetch failed')
 			fetchMock.mockRejectedValueOnce(networkError)
 
-			const reject = await echoFetch.run(config, request).catch(e => e)
+			const reject = await echoFetch.run(config, request).catch(error => error)
 
-			expect(reject).toBe(networkError)
-			expect(reject).not.toBeInstanceOf(EchoError)
+			expect(reject).toBeInstanceOf(EchoError)
+			expect(reject).toMatchObject({
+				message: 'fetch failed',
+				config: {
+					method: 'GET',
+					url: '/resource'
+				},
+				request: {
+					method: 'GET',
+					url: 'https://api.example.com/resource'
+				},
+				response: undefined,
+				name: 'EchoError',
+				code: EchoErrorCode.NETWORK
+			})
 		})
 	})
 })

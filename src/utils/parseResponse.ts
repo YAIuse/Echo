@@ -1,5 +1,7 @@
 import type { EchoResponseType } from '../types.ts'
 
+import { getMimeType } from './helpers.ts'
+
 const isJsonType = (type: string) =>
 	type === 'application/json' || type.endsWith('+json')
 
@@ -17,56 +19,54 @@ const isEmptyBody = (response: Response) =>
 	response.status === 205 ||
 	response.headers.get('content-length') === '0'
 
+const parseJsonStrict = async (response: Response) => {
+	const text = await response.text()
+	return text === '' ? null : JSON.parse(text)
+}
+
+const parseJsonLoose = async (response: Response) => {
+	const text = await response.text()
+	if (text === '') return null
+
+	try {
+		return JSON.parse(text)
+	} catch {
+		return text
+	}
+}
+
 const parseByContentType = async (response: Response) => {
 	if (isEmptyBody(response)) return null
 
-	const [mimeType = ''] = (response.headers.get('content-type') ?? '').split(
-		';'
-	)
-	const type = mimeType.trim().toLowerCase()
+	const type = getMimeType(response.headers.get('content-type'))
 
-	if (isJsonType(type)) return await response.json()
+	if (isJsonType(type)) return await parseJsonLoose(response)
 	if (isTextType(type)) return await response.text()
 	if (isFormType(type)) return await response.formData()
 	return await response.blob()
 }
 
-const parseAs = async (response: Response, responseType: EchoResponseType) => {
-	switch (responseType) {
-		case 'json':
-			return await response.json()
-		case 'text':
-			return await response.text()
-		case 'arrayBuffer':
-			return await response.arrayBuffer()
-		case 'blob':
-			return await response.blob()
-		case 'formData':
-			return await response.formData()
-		case 'stream':
-			return response.body
-		case 'original':
-			return response
-		default:
-			throw new TypeError(`Unsupported responseType: ${String(responseType)}`)
+const parsers: Record<EchoResponseType, (response: Response) => unknown> = {
+	json: parseJsonStrict,
+	text: response => response.text(),
+	arrayBuffer: response => response.arrayBuffer(),
+	blob: response => response.blob(),
+	formData: response => response.formData(),
+	stream: response => response.body,
+	original: response => response
+}
+
+export function assertResponseType(responseType?: EchoResponseType) {
+	if (responseType !== undefined && !Object.hasOwn(parsers, responseType)) {
+		throw new TypeError(`Unsupported responseType: ${String(responseType)}`)
 	}
 }
 
 export async function parseResponse(
 	response: Response,
 	responseType?: EchoResponseType
-) {
-	if (!responseType) {
-		return await parseByContentType(response).catch(() => null)
-	}
-
-	try {
-		return await parseAs(response, responseType)
-	} catch (error) {
-		if (error instanceof TypeError) throw error
-
-		console.warn(`Failed to parse response as ${responseType}, returning null.`)
-
-		return null
-	}
+): Promise<any> {
+	if (responseType === undefined) return await parseByContentType(response)
+	assertResponseType(responseType)
+	return await parsers[responseType](response)
 }
